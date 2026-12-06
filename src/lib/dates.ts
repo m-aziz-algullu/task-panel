@@ -115,6 +115,21 @@ export function formatDay(key: string, today: string, labels: RelativeDayLabels,
   );
 }
 
+/**
+ * The short form for tight spaces such as a task card's footer: "Today",
+ * "Tomorrow", "Yesterday", else e.g. "Oct 14" / "14 Eki", with the year only
+ * when it differs from today's. No weekday: the card shows the full date on hover.
+ */
+export function formatShortDay(key: string, today: string, labels: RelativeDayLabels, intlLocale: string): string {
+  if (key === today) return labels.today;
+  if (key === addDays(today, 1)) return labels.tomorrow;
+  if (key === addDays(today, -1)) return labels.yesterday;
+  const sameYear = key.slice(0, 4) === today.slice(0, 4);
+  return formatter(intlLocale, "UTC", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) }).format(
+    new Date(keyToUtc(key)),
+  );
+}
+
 /** e.g. "Tuesday, October 13, 2026" / "13 Ekim 2026 Salı". */
 export function formatLongDay(key: string, intlLocale: string): string {
   return formatter(intlLocale, "UTC", { day: "numeric", month: "long", year: "numeric", weekday: "long" }).format(
