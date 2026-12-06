@@ -16,7 +16,7 @@ A self-hosted, single-user kanban board for your own tasks. Tags with your own c
 ## Features
 
 - **Board** with four fixed columns: Backlog, In Progress, Pending, Done. Drag and drop between and within columns (mouse, touch and keyboard).
-- **Tasks** have a title, description, day, due date, story points (1, 2, 3, 5, 8, 13, 21) and tags. Cards show tags, the day, the due date, `#id` and points; open tasks past their day are highlighted.
+- **Tasks** have a title, description, day, due date, story points (1, 2, 3, 5, 8, 13, 21) and tags. Cards show tags, the day, the due date (compact, e.g. *Nov 23*; the full date on hover), `#id` and points; open tasks past their day are highlighted. The card footer never breaks a date or the points badge in two: when space runs out, the dates and the `#id`/points group wrap as whole pieces.
 - **Due dates:** every task has one (today by default; *Today*, *Tomorrow* and *In a week* are one click away). From two days before the deadline an open task's card shows an amber light next to the due date, and a red one once it has passed. Tasks created from routines are due on the day they are created, and the agent sees the due date in its prompt.
 - **Rich text descriptions** (Jira-style): headings, bold/italic/underline/strike, text colors and highlights, bullet/numbered lists, checklists, quotes, code, links, tables and dividers. Markdown shortcuts (`# `, `- `, `[ ] `, `**bold**`…), a `/` quick-insert menu, `Ctrl+K` for links and `Ctrl`+click to open them.
 - **Comments** on every task, from you, the agent and the system (e.g. why an agent run stopped).
@@ -218,7 +218,7 @@ public/sw.js                   Service worker: shows push notifications, opens t
 src/app/api/agent/             Claude sign-in status and check, run options, Control UI session
 docker/                        Container supervisor, bundled OpenClaw setup, Control UI proxy
 scripts/agent-dev.mjs          OpenClaw Gateway for development
-scripts/screenshots.mjs        Re-takes the README screenshots from demo data
+scripts/screenshots.mjs        Re-takes the README screenshots from demo data; fails if a card footer breaks
 src/proxy.ts                   Locale redirects and session-cookie gate
 src/i18n/                      Dictionaries (en, tr) and helpers
 src/lib/db/                    Connection, schema, migrations

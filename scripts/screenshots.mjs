@@ -127,7 +127,15 @@ function demoBackup() {
           dueDate: day(2),
           tagIds: [TAGS.side],
         }),
-        task("in_progress", "Fix flaky login test", { day: day(-1), dueDate: day(-1), tagIds: [TAGS.work] }),
+        // The widest card footer: two overdue (bold) full dates, a three-digit id
+        // and a two-digit story point badge. checkCardFooters guards it.
+        task("in_progress", "Fix flaky login test", {
+          id: 150,
+          storyPoints: 13,
+          day: day(-9),
+          dueDate: day(-6),
+          tagIds: [TAGS.work],
+        }),
         task("pending", "Research standing desk options", {
           descriptionDoc: doc(paragraph("Under 600 EUR, ships to Istanbul, electric.")),
           dueDate: day(5),
@@ -353,9 +361,38 @@ async function main() {
       await p.waitForLoadState("networkidle");
       return p;
     };
+    // Every chip in a card footer (dates, id, story points) must stay on one
+    // line and inside its card, in both languages, also with the larger text a
+    // browser's minimum font size or a wider system font gives (the footer is
+    // then pushed to 14px while the card keeps its width). A regression fails the run.
+    const findBrokenChips = (p) =>
+      p.$$eval("[data-card-chip]", (chips) =>
+        chips
+          .filter((chip) => {
+            const box = chip.getBoundingClientRect();
+            const footer = chip.closest("[data-card-footer]").getBoundingClientRect();
+            const lineHeight = parseFloat(getComputedStyle(chip).lineHeight) || 20;
+            return box.height > lineHeight * 1.5 + 4 || box.right > footer.right + 0.5 || box.left < footer.left - 0.5;
+          })
+          .map((chip) => chip.textContent),
+      );
+    const checkCardFooters = async (p) => {
+      const broken = await findBrokenChips(p);
+      const style = await p.addStyleTag({
+        content: "[data-card-footer], [data-card-footer] * { font-size: 14px !important; line-height: 20px !important; }",
+      });
+      broken.push(...(await findBrokenChips(p)));
+      await style.evaluate((node) => node.remove());
+      if (broken.length) throw new Error(`Card footer chips break or overflow on ${p.url()}: ${broken.join(", ")}`);
+    };
     const save = (p, name) => p.screenshot({ path: path.join(outDir, `${name}.png`) });
 
-    shot("board-light", async () => save(await open("light", "/en"), "board-light"));
+    shot("board-light", async () => {
+      const p = await open("light", "/en");
+      await checkCardFooters(p);
+      await checkCardFooters(await open("light", "/tr"));
+      await save(p, "board-light");
+    });
     shot("board-dark", async () => save(await open("dark", "/en"), "board-dark"));
     shot("task-light", async () => {
       const p = await open("light", "/en");
@@ -364,7 +401,11 @@ async function main() {
       await p.waitForTimeout(500);
       await save(p, "task-light");
     });
-    shot("completed-dark", async () => save(await open("dark", "/en/completed"), "completed-dark"));
+    shot("completed-dark", async () => {
+      const p = await open("dark", "/en/completed");
+      await checkCardFooters(p);
+      await save(p, "completed-dark");
+    });
     shot("routine-light", async () => {
       const p = await open("light", "/en");
       await p.getByRole("region", { name: "Routines" }).getByText("Morning news summary").click();

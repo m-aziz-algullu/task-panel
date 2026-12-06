@@ -1,6 +1,6 @@
 import { Bot, CalendarDays, Clock, Flag, LoaderCircle } from "lucide-react";
 import { useI18n } from "@/i18n/client";
-import { formatDay } from "@/lib/dates";
+import { formatLongDay, formatShortDay } from "@/lib/dates";
 import { dueAlert, type DueAlert } from "@/lib/due-date";
 import type { Tag, Task } from "@/lib/types";
 import { TagPill } from "./tag-pill";
@@ -41,18 +41,27 @@ function DueLight({ kind }: { kind: DueAlert["kind"] }) {
   );
 }
 
-function DueDate({ dueDate, alert, label }: { dueDate: string; alert: DueAlert | null; label: string }) {
+/**
+ * One item of the card's footer. It never breaks inside: when the footer runs out
+ * of room, whole chips move to the next line instead of their text wrapping.
+ */
+const CHIP = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap";
+
+function DueDate({ alert, label, fullDate }: { alert: DueAlert | null; label: string; fullDate: string }) {
   const { t } = useI18n();
   const title = !alert
-    ? `${t("card.due")}: ${dueDate}`
-    : alert.kind === "overdue"
-      ? t("card.dueOverdue", { count: alert.daysLate })
-      : alert.daysLeft === 0
-        ? t("card.dueToday")
-        : t("card.dueSoon", { count: alert.daysLeft });
+    ? `${t("card.due")}: ${fullDate}`
+    : `${
+        alert.kind === "overdue"
+          ? t("card.dueOverdue", { count: alert.daysLate })
+          : alert.daysLeft === 0
+            ? t("card.dueToday")
+            : t("card.dueSoon", { count: alert.daysLeft })
+      } (${fullDate})`;
   return (
     <span
-      className={`inline-flex items-center gap-1 ${
+      data-card-chip
+      className={`${CHIP} ${
         alert?.kind === "overdue" ? "font-semibold text-overdue" : alert ? "font-semibold text-due-soon" : ""
       }`}
       title={title}
@@ -96,24 +105,35 @@ export function TaskCard({ task, tagsById, today, lifted }: TaskCardProps) {
       {task.description && (
         <p className="mt-1 line-clamp-2 text-xs break-words whitespace-pre-line text-muted">{task.description}</p>
       )}
-      <div className="mt-3 flex items-center gap-2 text-xs text-muted">
-        <span
-          className={`inline-flex items-center gap-1 ${overdue ? "font-semibold text-overdue" : ""}`}
-          title={overdue ? t("card.overdue") : t("card.day")}
-        >
-          <CalendarDays className="size-3.5" />
-          {formatDay(task.day, today, dayLabels, intlLocale)}
-        </span>
-        <DueDate dueDate={task.dueDate} alert={alert} label={formatDay(task.dueDate, today, dayLabels, intlLocale)} />
-        <span className="ml-auto font-mono text-[11px]">#{task.id}</span>
-        {task.storyPoints != null && (
+      {/* Two groups that wrap as wholes: the dates on the left, id and points on the right. */}
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted" data-card-footer>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span
-            className="inline-flex min-w-6 items-center justify-center rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-bold text-fg"
-            title={t("card.storyPoints")}
+            data-card-chip
+            className={`${CHIP} ${overdue ? "font-semibold text-overdue" : ""}`}
+            title={`${overdue ? t("card.overdue") : t("card.day")}: ${formatLongDay(task.day, intlLocale)}`}
           >
-            {task.storyPoints} SP
+            <CalendarDays className="size-3.5" />
+            {formatShortDay(task.day, today, dayLabels, intlLocale)}
           </span>
-        )}
+          <DueDate
+            alert={alert}
+            label={formatShortDay(task.dueDate, today, dayLabels, intlLocale)}
+            fullDate={formatLongDay(task.dueDate, intlLocale)}
+          />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <span data-card-chip className={`${CHIP} font-mono text-[11px]`}>#{task.id}</span>
+          {task.storyPoints != null && (
+            <span
+              data-card-chip
+              className={`${CHIP} min-w-6 justify-center rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-bold text-fg`}
+              title={t("card.storyPoints")}
+            >
+              {task.storyPoints} SP
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

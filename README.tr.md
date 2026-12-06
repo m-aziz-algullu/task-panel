@@ -16,7 +16,7 @@ Kendi sunucuna kurduğun, tek kullanıcılı bir kanban panosu. Kendi renklerinl
 ## Özellikler
 
 - **Pano:** dört sabit kolon (Backlog, In Progress, Pending, Done). Kolonlar arasında ve kolon içinde sürükle-bırak; fare, dokunmatik ve klavyeyle çalışır.
-- **Task:** başlık, açıklama, gün, son tarih, story point (1, 2, 3, 5, 8, 13, 21) ve etiketler. Kartta etiketler, gün, son tarih, `#id` ve puan görünür. Günü geçmiş açık taskların günü kırmızı yazılır.
+- **Task:** başlık, açıklama, gün, son tarih, story point (1, 2, 3, 5, 8, 13, 21) ve etiketler. Kartta etiketler, gün, son tarih (kısa biçimde, ör. *23 Kas*; tam tarih üzerine gelince), `#id` ve puan görünür. Kartın alt satırı bir tarihi ya da puan rozetini asla ikiye bölmez: yer yetmezse tarihler ve `#id`/puan grubu bütün hâlinde alt satıra geçer. Günü geçmiş açık taskların günü kırmızı yazılır.
 - **Son tarih:** her taskın bir son tarihi vardır (varsayılan bugün; *Bugün*, *Yarın* ve *1 hafta sonra* tek tıkla seçilir). Son tarihten iki gün önce açık bir taskın kartında son tarihin yanında turuncu bir ışık yanar, tarih geçince kırmızıya döner. Rutinlerden oluşan tasklar oluşturuldukları gün bitmelidir; ajan da son tarihi prompt'ta görür.
 - **Zengin metin açıklama** (Jira gibi): başlıklar, kalın/italik/altı çizili/üstü çizili, yazı rengi ve vurgu, madde ve numaralı listeler, yapılacaklar listesi, alıntı, kod, link, tablo ve ayırıcı. Markdown kısayolları (`# `, `- `, `[ ] `, `**kalın**`…), `/` ile hızlı ekleme menüsü, link için `Ctrl+K`, açmak için `Ctrl`+tık.
 - **Yorumlar:** her taskta senin, ajanın ve sistemin yorumları (örneğin bir ajan çalışmasının neden durduğu).
@@ -218,7 +218,7 @@ public/sw.js                   Service worker: bildirimleri gösterir, tıklanı
 src/app/api/agent/             Claude giriş durumu ve kontrolü, çalışma seçenekleri, Control UI oturumu
 docker/                        Container supervisor'ı, gömülü OpenClaw kurulumu, Control UI proxy'si
 scripts/agent-dev.mjs          Geliştirmede OpenClaw Gateway'i
-scripts/screenshots.mjs        README ekran görüntülerini demo veriden yeniden alır
+scripts/screenshots.mjs        README ekran görüntülerini demo veriden yeniden alır; kart alt satırı bozulursa hata verir
 src/proxy.ts                   Dil yönlendirmesi ve oturum çerezi kontrolü
 src/i18n/                      Sözlükler (en, tr) ve yardımcılar
 src/lib/db/                    Bağlantı, şema, migration'lar

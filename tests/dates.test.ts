@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addDays, dayKey, daysBetweenDesc, formatDay, formatLongDay, isDayKey, startOfDay } from "@/lib/dates";
+import {
+  addDays,
+  dayKey,
+  daysBetweenDesc,
+  formatDay,
+  formatLongDay,
+  formatShortDay,
+  isDayKey,
+  startOfDay,
+} from "@/lib/dates";
 
 describe("dayKey", () => {
   it("uses the given time zone, not UTC", () => {
@@ -61,6 +70,27 @@ describe("formatDay", () => {
   it("formats other days in the given locale", () => {
     expect(formatDay("2026-10-20", "2026-10-13", tr, "tr-TR")).toMatch(/20 Eki/);
     expect(formatDay("2026-10-20", "2026-10-13", en, "en-US")).toMatch(/Oct 20/);
+  });
+});
+
+describe("formatShortDay", () => {
+  const tr = { today: "Bugün", tomorrow: "Yarın", yesterday: "Dün" };
+  const en = { today: "Today", tomorrow: "Tomorrow", yesterday: "Yesterday" };
+
+  it("names nearby days relative to today", () => {
+    expect(formatShortDay("2026-10-13", "2026-10-13", tr, "tr-TR")).toBe("Bugün");
+    expect(formatShortDay("2026-10-14", "2026-10-13", en, "en-US")).toBe("Tomorrow");
+    expect(formatShortDay("2026-10-12", "2026-10-13", en, "en-US")).toBe("Yesterday");
+  });
+
+  it("drops the weekday so a card footer stays on one line", () => {
+    expect(formatShortDay("2026-11-23", "2026-10-13", en, "en-US")).toBe("Nov 23");
+    expect(formatShortDay("2026-11-23", "2026-10-13", tr, "tr-TR")).toBe("23 Kas");
+  });
+
+  it("adds the year only for another year", () => {
+    expect(formatShortDay("2027-01-05", "2026-12-20", en, "en-US")).toBe("Jan 5, 2027");
+    expect(formatShortDay("2025-12-30", "2026-01-10", tr, "tr-TR")).toBe("30 Ara 2025");
   });
 });
 
