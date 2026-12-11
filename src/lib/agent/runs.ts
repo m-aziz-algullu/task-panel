@@ -44,6 +44,19 @@ export function toRun(row: RunRow): AgentRun {
 
 const isActive = inArray(agentRuns.status, [...ACTIVE_RUN_STATUSES]);
 
+/**
+ * How long a worker's claim on a running run holds without being renewed. The
+ * worker renews it every tick (5 s), so only a process that has stopped (or hung
+ * this long) loses its runs to another one. Measured on the DB clock, which every
+ * app process shares.
+ */
+export const RUN_LEASE_SECONDS = 60;
+
+const leaseUntil = sql`now() + ${RUN_LEASE_SECONDS} * interval '1 second'`;
+
+/** The run is running and this worker holds it. */
+const heldBy = (owner: string) => and(eq(agentRuns.status, "running"), eq(agentRuns.leaseOwner, owner));
+
 /** The task's newest run, finished or not. */
 export async function latestRunRow(db: Db, taskId: number): Promise<RunRow | null> {
   const [row] = await db
@@ -115,10 +128,10 @@ export async function enqueueRun(
   return rows[0] ? toRun(rows[0]) : null;
 }
 
-/** Takes the oldest queued run and marks it running. */
-export async function claimNextRun(db: Db): Promise<RunRow | null> {
+/** Takes the oldest queued run, marks it running and leases it to `owner`. */
+export async function claimNextRun(db: Db, owner: string): Promise<RunRow | null> {
   const rows = await db.execute<{ id: number }>(sql`
-    UPDATE agent_runs SET status = 'running', started_at = now()
+    UPDATE agent_runs SET status = 'running', started_at = now(), lease_owner = ${owner}, lease_expires_at = ${leaseUntil}
     WHERE id = (
       SELECT id FROM agent_runs WHERE status = 'queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
     )
@@ -134,26 +147,73 @@ export function newSessionKey(taskId: number): string {
 }
 
 /**
- * Puts a claimed run back in the queue, e.g. while the Gateway is restarting. A
- * new run gets a fresh session key, since an interrupted attempt may have created
- * the old session; a follow-up keeps its conversation's key.
+ * Puts a run `owner` holds back in the queue, e.g. while the Gateway is
+ * restarting. A new run gets a fresh session key, since an interrupted attempt
+ * may have created the old session; a follow-up keeps its conversation's key.
  */
 export async function requeueRun(
   db: Db,
   run: Pick<RunRow, "id" | "taskId" | "continuesRunId">,
+  owner: string,
 ): Promise<void> {
   await db
     .update(agentRuns)
     .set({
       status: "queued",
       startedAt: null,
+      leaseOwner: null,
+      leaseExpiresAt: null,
       ...(run.continuesRunId ? {} : { sessionKey: newSessionKey(run.taskId) }),
     })
-    .where(and(eq(agentRuns.id, run.id), eq(agentRuns.status, "running")));
+    .where(and(eq(agentRuns.id, run.id), heldBy(owner)));
 }
 
 export async function runningRuns(db: Db): Promise<RunRow[]> {
   return db.select().from(agentRuns).where(eq(agentRuns.status, "running")).orderBy(asc(agentRuns.id));
+}
+
+/**
+ * Extends `owner`'s lease on the given runs. Returns the ones it still holds: a
+ * run that ended, or that another worker took over, is no longer its own.
+ */
+export async function renewLeases(db: Db, owner: string, runIds: number[]): Promise<Set<number>> {
+  if (runIds.length === 0) return new Set();
+  const rows = await db
+    .update(agentRuns)
+    .set({ leaseExpiresAt: leaseUntil })
+    .where(and(inArray(agentRuns.id, runIds), heldBy(owner)))
+    .returning({ id: agentRuns.id });
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * Takes over a running run whose owner has stopped renewing its lease (a process
+ * that crashed, or was replaced by a deploy). Null while the lease still holds:
+ * its owner is alive and working on it, and taking it would run it twice.
+ */
+export async function adoptRun(db: Db, runId: number, owner: string): Promise<RunRow | null> {
+  const [row] = await db
+    .update(agentRuns)
+    .set({ leaseOwner: owner, leaseExpiresAt: leaseUntil })
+    .where(
+      and(
+        eq(agentRuns.id, runId),
+        eq(agentRuns.status, "running"),
+        sql`(${agentRuns.leaseExpiresAt} IS NULL OR ${agentRuns.leaseExpiresAt} <= now())`,
+      ),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/** The run's status, and whether `owner` holds it. Null once the run is gone (its task was deleted). */
+export async function runHold(db: Db, runId: number, owner: string): Promise<{ status: RunStatus; held: boolean } | null> {
+  const [row] = await db
+    .select({ status: agentRuns.status, leaseOwner: agentRuns.leaseOwner })
+    .from(agentRuns)
+    .where(eq(agentRuns.id, runId));
+  if (!row) return null;
+  return { status: row.status as RunStatus, held: row.status === "running" && row.leaseOwner === owner };
 }
 
 export async function runStatus(db: Db, runId: number): Promise<RunStatus | null> {
@@ -161,24 +221,33 @@ export async function runStatus(db: Db, runId: number): Promise<RunStatus | null
   return (row?.status as RunStatus | undefined) ?? null;
 }
 
+/** Updates a running run, only while `owner` holds it. */
 export async function updateRun(
   db: Db,
   runId: number,
-  values: Partial<Pick<RunRow, "openclawRunId" | "tokensUsed" | "usageBaseline" | "sessionKey" | "continuesRunId">>,
-): Promise<void> {
-  await db.update(agentRuns).set(values).where(eq(agentRuns.id, runId));
+  owner: string,
+  values: Partial<Pick<RunRow, "tokensUsed" | "usageBaseline" | "sessionKey" | "continuesRunId">>,
+): Promise<boolean> {
+  const rows = await db
+    .update(agentRuns)
+    .set(values)
+    .where(and(eq(agentRuns.id, runId), heldBy(owner)))
+    .returning({ id: agentRuns.id });
+  return rows.length > 0;
 }
 
 /**
  * Records that the run's OpenClaw turn has started and moves the task to In
- * Progress, but only while the run is still running: the user may have stopped
- * it, or deleted its task, while the Gateway was starting the turn. False means
- * nobody wants the turn any more and the caller has to abort it.
+ * Progress, but only while the run is still running and `owner` holds it: the
+ * user may have stopped it, or deleted its task, while the Gateway was starting
+ * the turn, or another worker took it over after this one stopped renewing its
+ * lease. False means nobody wants this turn any more and the caller has to abort it.
  */
 export async function markRunStarted(
   db: Db,
   run: Pick<RunRow, "id" | "taskId">,
   openclawRunId: string,
+  owner: string,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     // Locks the run row, so a stop (finalizeRun) waits for this transaction and
@@ -186,7 +255,7 @@ export async function markRunStarted(
     const marked = await tx
       .update(agentRuns)
       .set({ openclawRunId })
-      .where(and(eq(agentRuns.id, run.id), eq(agentRuns.status, "running")))
+      .where(and(eq(agentRuns.id, run.id), heldBy(owner)))
       .returning({ id: agentRuns.id });
     if (marked.length === 0) return false;
     const [task] = await tx.select({ status: tasks.status }).from(tasks).where(eq(tasks.id, run.taskId));
@@ -213,7 +282,7 @@ export async function addRunComment(db: Db, run: Pick<RunRow, "id" | "taskId">, 
  * failure and the user's stop button can race, and only the first one counts.
  * Writes the run's closing comment, moves the task and queues the push
  * notification (unless the user stopped it). Returns false if the run had
- * already ended.
+ * already ended (or, with `owner`, another worker had taken it over).
  */
 export async function finalizeRun(
   db: Db,
@@ -225,6 +294,8 @@ export async function finalizeRun(
     comment?: { author: CommentAuthor; body: string };
     moveTo?: Status;
   },
+  /** The worker ending it: then only while that worker still holds the run. */
+  owner?: string,
 ): Promise<boolean> {
   const ended = await db.transaction(async (tx) => {
     const ended = await tx
@@ -235,7 +306,7 @@ export async function finalizeRun(
         finishedAt: new Date(),
         ...(outcome.tokensUsed != null ? { tokensUsed: outcome.tokensUsed } : {}),
       })
-      .where(and(eq(agentRuns.id, run.id), isActive))
+      .where(and(eq(agentRuns.id, run.id), owner ? heldBy(owner) : isActive))
       .returning({ id: agentRuns.id });
     if (ended.length === 0) return false;
     if (outcome.comment) await addRunComment(tx, run, outcome.comment.author, outcome.comment.body);

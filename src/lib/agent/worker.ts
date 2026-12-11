@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { inArray } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db";
 import { listComments, loadTask } from "../data";
@@ -12,14 +13,16 @@ import { continuesAfterRun, continuesSession, followUpInput, runTokens, type Ses
 import { buildFollowUpPrompt, buildRunPrompt, parseRunReport } from "./prompt";
 import { errorText, turnReply } from "./reply";
 import {
+  adoptRun,
   claimNextRun,
   enqueueRun,
   finalizeRun,
   markRunStarted,
   newSessionKey,
+  renewLeases,
   requeueRun,
   runById,
-  runStatus,
+  runHold,
   runningRuns,
   updateRun,
   userCommentsSince,
@@ -45,6 +48,9 @@ type TurnStarted = { runId?: string; runStarted?: boolean; runError?: { message?
  * doesn't exist (anymore), or it has grown too big to carry on.
  */
 class NewSessionNeeded extends Error {}
+
+/** Another worker took the run over while this one was starting it. */
+class LeaseLost extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -102,12 +108,24 @@ function isFailedTurnNotice(reply: string | null): boolean {
 }
 
 /** Ends the run as failed and records what the error says about the Claude sign-in. */
-async function failRun(db: Db, run: RunRow, reason: string, extra: { tokensUsed?: number; moveTo?: Status } = {}) {
+async function failRun(
+  db: Db,
+  run: RunRow,
+  owner: string,
+  reason: string,
+  extra: { tokensUsed?: number; moveTo?: Status } = {},
+) {
   await noteRunFailure(db, reason);
-  await finalizeRun(db, run, { ...failure(reason), ...extra });
+  await finalizeRun(db, run, { ...failure(reason), ...extra }, owner);
 }
 
 export class AgentWorker {
+  /**
+   * This worker's lease owner id, unique per process: on a start-first redeploy
+   * the old and the new container work the same queue, and a run belongs to
+   * whichever worker holds its lease.
+   */
+  readonly id = randomUUID();
   private watching = new Set<number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private ticking: Promise<void> | undefined;
@@ -141,17 +159,28 @@ export class AgentWorker {
   private async runTick() {
     try {
       const db = await getDb();
+      // The heartbeat: keeps this worker's runs its own.
+      await renewLeases(db, this.id, [...this.watching]);
       const settings = await getAgentSettings(db);
       const running = await runningRuns(db);
-      // Runs left running by an earlier process (a restart or deploy): watch them again.
+      let busy = running.length;
+      // Runs whose worker stopped renewing its lease (a crash, or the old container
+      // of a redeploy once it's gone): take them over. A run another live process
+      // works on keeps its lease and is left alone.
       for (const row of running) {
         if (this.watching.has(row.id)) continue;
-        if (row.openclawRunId) this.track(db, row.id, () => this.watch(db, row));
-        else await requeueRun(db, row);
+        const adopted = await adoptRun(db, row.id, this.id);
+        if (!adopted) continue;
+        if (adopted.openclawRunId) this.track(db, adopted.id, () => this.watch(db, adopted));
+        // It never got as far as starting a turn: start it again from the queue.
+        else {
+          await requeueRun(db, adopted, this.id);
+          busy--;
+        }
       }
-      let free = settings.concurrency - running.length;
+      let free = settings.concurrency - busy;
       while (free-- > 0) {
-        const claimed = await claimNextRun(db);
+        const claimed = await claimNextRun(db, this.id);
         if (!claimed) break;
         this.track(db, claimed.id, () => this.dispatch(db, claimed));
       }
@@ -192,7 +221,7 @@ export class AgentWorker {
   private async dispatch(db: Db, run: RunRow) {
     const task = await loadTask(db, run.taskId);
     if (!task || !gatewayConnection()) {
-      await finalizeRun(db, run, { status: "failed", error: task ? "agent disabled" : "task not found" });
+      await finalizeRun(db, run, { status: "failed", error: task ? "agent disabled" : "task not found" }, this.id);
       return;
     }
     const settings = await getAgentSettings(db);
@@ -208,29 +237,36 @@ export class AgentWorker {
           // start a new one that sees the whole task and its comments instead.
           if (!(error instanceof NewSessionNeeded) && !/session not found/i.test(errorText(error))) throw error;
           current = { ...run, sessionKey: newSessionKey(run.taskId), continuesRunId: null, usageBaseline: 0 };
-          await updateRun(db, run.id, { sessionKey: current.sessionKey, continuesRunId: null, usageBaseline: 0 });
+          const moved = await updateRun(db, run.id, this.id, {
+            sessionKey: current.sessionKey,
+            continuesRunId: null,
+            usageBaseline: 0,
+          });
+          if (!moved) return;
           started = await this.createSession(db, current, task, settings);
         }
       } else {
         started = await this.createSession(db, run, task, settings);
       }
     } catch (error) {
+      if (error instanceof LeaseLost) return;
       if (error instanceof GatewayUnavailableError) {
         // Probably still starting next to the app; try again on a later tick.
-        await requeueRun(db, current);
+        await requeueRun(db, current, this.id);
         await sleep(TICK_MS);
         return;
       }
-      await failRun(db, current, errorText(error));
+      await failRun(db, current, this.id, errorText(error));
       return;
     }
     if (!started.runId || started.runError) {
-      await failRun(db, current, started.runError?.message ?? "the run did not start");
+      await failRun(db, current, this.id, started.runError?.message ?? "the run did not start");
       return;
     }
-    if (!(await markRunStarted(db, current, started.runId))) {
-      // Stopped (or its task deleted) while the turn was starting: the stop had no
-      // OpenClaw run to abort yet, so the turn would carry on unseen.
+    if (!(await markRunStarted(db, current, started.runId, this.id))) {
+      // Stopped (or its task deleted, or taken over by another worker) while the
+      // turn was starting: nobody had this OpenClaw run to abort yet, so the turn
+      // would carry on unseen.
       await abortSession({ ...current, openclawRunId: started.runId });
       return;
     }
@@ -294,7 +330,7 @@ export class AgentWorker {
     // budget would end it at once; a new session counts from zero instead.
     const usageBaseline = await sessionTokens(run.sessionKey);
     if (usageBaseline == null) throw new NewSessionNeeded(run.sessionKey);
-    await updateRun(db, run.id, { usageBaseline });
+    if (!(await updateRun(db, run.id, this.id, { usageBaseline }))) throw new LeaseLost();
     await gatewayRequest("sessions.patch", {
       key: run.sessionKey,
       ...(run.agentId ? { agentId: run.agentId } : {}),
@@ -332,43 +368,56 @@ export class AgentWorker {
     };
 
     while (true) {
-      const status = await runStatus(db, run.id);
-      // The stop button (or removing the agent tag) ended it, and aborted the session.
-      if (status !== "running") {
-        // Its task was deleted, and the run with it: nobody else stops the session.
-        if (status == null) await abortSession(run);
+      const hold = await runHold(db, run.id, this.id);
+      // Its task was deleted, and the run with it: nobody else stops the session.
+      if (hold == null) {
+        await abortSession(run);
         return;
       }
+      // The stop button (or removing the agent tag) ended it, and aborted the
+      // session; or another worker took it over and watches it now.
+      if (!hold.held) return;
 
       const used = await spent();
       if (used !== tokensUsed) {
         tokensUsed = used;
-        await updateRun(db, run.id, { tokensUsed });
+        if (!(await updateRun(db, run.id, this.id, { tokensUsed }))) continue;
       }
       if (run.limitMode === "hard" && tokensUsed >= run.tokenLimit) {
-        await abortSession(run);
-        await finalizeRun(db, run, {
-          status: "budget_exceeded",
-          tokensUsed,
-          moveTo: settings.statusOnBlocked,
-          comment: {
-            author: "system",
-            body: systemCommentBody("agentRun.systemBudget", { used: tokensUsed, limit: run.tokenLimit }),
+        const ended = await finalizeRun(
+          db,
+          run,
+          {
+            status: "budget_exceeded",
+            tokensUsed,
+            moveTo: settings.statusOnBlocked,
+            comment: {
+              author: "system",
+              body: systemCommentBody("agentRun.systemBudget", { used: tokensUsed, limit: run.tokenLimit }),
+            },
           },
-        });
+          this.id,
+        );
+        // Only the worker that ended the run stops the turn: a run taken over is the new owner's.
+        if (ended) await abortSession(run);
         return;
       }
       if (Date.now() > deadline) {
-        await abortSession(run);
-        await finalizeRun(db, run, {
-          status: "timed_out",
-          tokensUsed,
-          moveTo: settings.statusOnBlocked,
-          comment: {
-            author: "system",
-            body: systemCommentBody("agentRun.systemTimedOut", { minutes: Math.round(run.timeoutSeconds / 60) }),
+        const ended = await finalizeRun(
+          db,
+          run,
+          {
+            status: "timed_out",
+            tokensUsed,
+            moveTo: settings.statusOnBlocked,
+            comment: {
+              author: "system",
+              body: systemCommentBody("agentRun.systemTimedOut", { minutes: Math.round(run.timeoutSeconds / 60) }),
+            },
           },
-        });
+          this.id,
+        );
+        if (ended) await abortSession(run);
         return;
       }
 
@@ -384,7 +433,7 @@ export class AgentWorker {
           await sleep(TICK_MS);
           continue;
         }
-        await failRun(db, run, errorText(error), { tokensUsed, moveTo: settings.statusOnBlocked });
+        await failRun(db, run, this.id, errorText(error), { tokensUsed, moveTo: settings.statusOnBlocked });
         return;
       }
 
@@ -394,15 +443,20 @@ export class AgentWorker {
 
       tokensUsed = await spent();
       if (waited === "cancelled" || waited === "aborted") {
-        await finalizeRun(db, run, {
-          status: "aborted",
-          tokensUsed,
-          comment: { author: "system", body: systemCommentBody("agentRun.systemAborted") },
-        });
+        await finalizeRun(
+          db,
+          run,
+          {
+            status: "aborted",
+            tokensUsed,
+            comment: { author: "system", body: systemCommentBody("agentRun.systemAborted") },
+          },
+          this.id,
+        );
         return;
       }
       if (waited === "error" || waited === "failed") {
-        await failRun(db, run, errorText(result.error ?? result.message), {
+        await failRun(db, run, this.id, errorText(result.error ?? result.message), {
           tokensUsed,
           moveTo: settings.statusOnBlocked,
         });
@@ -410,12 +464,12 @@ export class AgentWorker {
       }
       // The turn is over: the agent's final message is its report. Without one the
       // app says so, so every run leaves a comment behind.
-      if ((await runStatus(db, run.id)) !== "running") return;
+      if (!(await runHold(db, run.id, this.id))?.held) return;
       const reply = await finalReply(run, result);
       // OpenClaw can end a turn Claude never took with its "Your request couldn't be
       // completed: …" notice as the final message: a failed run, not a report.
       if (isFailedTurnNotice(reply) && isClaudeAuthError(reply)) {
-        await failRun(db, run, reply!, { tokensUsed, moveTo: settings.statusOnBlocked });
+        await failRun(db, run, this.id, reply!, { tokensUsed, moveTo: settings.statusOnBlocked });
         return;
       }
       if (reply) await noteRunAnswered(db);
@@ -438,6 +492,7 @@ export class AgentWorker {
               moveTo: settings.statusOnBlocked,
               comment: { author: "system", body: systemCommentBody("agentRun.systemNoReportEmpty") },
             },
+        this.id,
       );
       return;
     }
