@@ -77,6 +77,10 @@ export const agentRuns = pgTable("agent_runs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
+  /** The worker (one per app process) that works on the run while it's running. */
+  leaseOwner: text("lease_owner"),
+  /** The owner's claim lapses at this time unless it renews it; then another worker may take the run over. */
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
 });
 
 export const routines = pgTable("routines", {

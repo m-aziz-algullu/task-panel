@@ -1,6 +1,6 @@
 // The agent worker against a real (in-memory PGlite) database and a fake OpenClaw
 // Gateway: each test scripts the Gateway's answers and drives one run to its end.
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Handler = (params: Record<string, unknown>) => unknown;
@@ -39,7 +39,7 @@ vi.mock("@/lib/agent/reply", async (importOriginal) => ({
 }));
 
 import { readClaudeHealth } from "@/lib/agent/claude-health";
-import { enqueueRun, finalizeRun, runById } from "@/lib/agent/runs";
+import { adoptRun, claimNextRun, enqueueRun, finalizeRun, markRunStarted, runById } from "@/lib/agent/runs";
 import { AgentWorker } from "@/lib/agent/worker";
 import { schema, type Db } from "@/lib/db";
 import { resetDb } from "./helpers";
@@ -266,6 +266,113 @@ describe("agent worker", () => {
 
       expect((await systemComment(taskId)).key).toBe("agentRun.systemFailed");
       expect(await readClaudeHealth(db)).toBeNull();
+    });
+  });
+
+  describe("two app processes (a start-first redeploy)", () => {
+    /** As if the run's worker had stopped renewing its lease a while ago. */
+    async function expireLease(runId: number) {
+      await db
+        .update(schema.agentRuns)
+        .set({ leaseExpiresAt: sql`now() - interval '1 second'` })
+        .where(eq(schema.agentRuns.id, runId));
+    }
+
+    it("leaves a run alone while the worker that holds it is alive", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      const other = new AgentWorker();
+      let release!: () => void;
+      const starting = new Promise<void>((resolve) => (release = resolve));
+      gateway.handlers["sessions.create"] = async () => {
+        // The new container's worker ticks while this one is still starting the turn.
+        other.poke();
+        await other.idle();
+        release();
+        return { runId: "oc-1", runStarted: true };
+      };
+      await work();
+      await starting;
+
+      expect(called("sessions.create")).toHaveLength(1);
+      expect(await runById(db, run.id)).toMatchObject({ status: "done", leaseOwner: worker.id, openclawRunId: "oc-1" });
+    });
+
+    it("takes over a started run once its worker is gone, without starting it again", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      const claimed = (await claimNextRun(db, "old-container"))!;
+      expect(await markRunStarted(db, claimed, "oc-1", "old-container")).toBe(true);
+      await expireLease(run.id);
+      await work();
+
+      expect(called("sessions.create")).toHaveLength(0);
+      expect(called("agent.wait")).toMatchObject([{ params: { runId: "oc-1" } }]);
+      expect(await runById(db, run.id)).toMatchObject({ status: "done", leaseOwner: worker.id });
+    });
+
+    it("starts a run again, in a new session, when its worker died before the turn started", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      const claimed = (await claimNextRun(db, "old-container"))!;
+      await expireLease(run.id);
+      await work();
+
+      expect(called("sessions.create")).toHaveLength(1);
+      expect(called("sessions.create")[0].params.key).not.toBe(claimed.sessionKey);
+      expect(await runById(db, run.id)).toMatchObject({ status: "done", leaseOwner: worker.id });
+    });
+
+    it("aborts its own turn when another worker took the run over while it was starting", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      gateway.handlers["sessions.create"] = async () => {
+        // This process stalled past its lease, and the other one took the run.
+        await expireLease(run.id);
+        expect(await adoptRun(db, run.id, "new-container")).not.toBeNull();
+        return { runId: "oc-1", runStarted: true };
+      };
+      await work();
+
+      expect(called("sessions.abort")).toMatchObject([{ params: { runId: "oc-1" } }]);
+      expect(called("agent.wait")).toHaveLength(0);
+      expect(await runById(db, run.id)).toMatchObject({ status: "running", leaseOwner: "new-container", openclawRunId: null });
+      expect(await taskStatus(taskId)).toBe("backlog");
+    });
+
+    it("stops watching, without ending or aborting the run, once another worker took it over", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      let waits = 0;
+      gateway.handlers["agent.wait"] = async () => {
+        if (++waits === 1) {
+          await expireLease(run.id);
+          await adoptRun(db, run.id, "new-container");
+        }
+        return { status: "timeout" };
+      };
+      await work();
+
+      expect(waits).toBe(1);
+      expect(called("sessions.abort")).toHaveLength(0);
+      const comments = await db.select().from(taskComments).where(eq(taskComments.taskId, taskId));
+      expect(comments).toHaveLength(0);
+      expect(await runById(db, run.id)).toMatchObject({ status: "running", leaseOwner: "new-container" });
+    });
+
+    it("does not let a worker that lost the run end it with the agent's report", async () => {
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      gateway.handlers["agent.wait"] = async () => {
+        await expireLease(run.id);
+        await adoptRun(db, run.id, "new-container");
+        return { status: "ok" };
+      };
+      await work();
+
+      expect(await runById(db, run.id)).toMatchObject({ status: "running", leaseOwner: "new-container" });
+      const comments = await db.select().from(taskComments).where(eq(taskComments.taskId, taskId));
+      expect(comments).toHaveLength(0);
     });
   });
 });

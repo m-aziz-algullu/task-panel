@@ -221,4 +221,15 @@ export const MIGRATIONS: { version: number; statements: string[] }[] = [
       `CREATE INDEX push_deliveries_subscription_idx ON push_deliveries (subscription_id)`,
     ],
   },
+  {
+    version: 14,
+    statements: [
+      // Which app process works on a running run, and until when that claim holds
+      // unless renewed. On a start-first redeploy two processes share the queue; a
+      // run is only taken over once its owner has stopped renewing. Runs left
+      // running before this column existed have no lease, so they're taken over.
+      `ALTER TABLE agent_runs ADD COLUMN lease_owner text`,
+      `ALTER TABLE agent_runs ADD COLUMN lease_expires_at timestamptz`,
+    ],
+  },
 ];
