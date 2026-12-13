@@ -97,7 +97,7 @@ async function subscribe(name: string, locale = "en") {
 
 async function runningRun(taskId: number) {
   const run = (await enqueueRun(db, taskId, runInput, "manual"))!;
-  await claimNextRun(db);
+  await claimNextRun(db, "worker-a");
   return run;
 }
 
