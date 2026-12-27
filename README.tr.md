@@ -93,9 +93,9 @@ Bir rutine zamanlama verirsen zamanı gelince task'ını kendisi oluşturur. Bur
 
 ## Ajanın iki yöntemi
 
-**Ajan** sayfasında iki yöntem yan yana durur. İkisi de kurulu olabilir, biri aktiftir, diğerine tek tıkla geçilir. Yeni kurulumda aktif olan API key'dir: bir key kaydedince ajan çalışmaya hazır olur. Sayfanın üstü her zaman hangisinin hangi modelle aktif olduğunu, çalışıp çalışmadığını ve ajanın hangi task üzerinde olduğunu söyler; değişiklikleri kendiliğinden izler.
+**Ajan** sayfasında iki yöntem yan yana durur: solda API key, sağda Claude üyeliği. İkisi de kurulu olabilir, biri aktiftir, diğerine tek tıkla geçilir; her kartın üstündeki şerit o yöntemin aktif mi pasif mi olduğunu söyler. Yeni kurulumda aktif olan API key'dir: bir key kaydedince ajan çalışmaya hazır olur. Sayfanın üstü her zaman hangisinin hangi modelle aktif olduğunu, çalışıp çalışmadığını ve ajanın hangi task üzerinde olduğunu söyler; değişiklikleri kendiliğinden izler.
 
-![Aktif yöntemi, Claude üyeliğini ve API key'i gösteren Ajan sayfası](docs/screenshots/agent-light.png)
+![Aktif yöntemi, API key'i ve Claude üyeliğini gösteren Ajan sayfası](docs/screenshots/agent-light.png)
 
 - **Claude üyeliği:** ajan kendi Claude hesabınla, Claude Code üzerinden, üyeliğinin limitleri içinde çalışır. Terminalde bir kez giriş yaparsın; adımlar sayfada yazar ([ayrıntısı aşağıda](#ajan-claude-hesabınla-giriş)).
 - **API key:** sağlayıcıyı seç, key'ini yapıştır, modeli seç ve *Kaydet ve test et*'e bas. Model listesi sağlayıcının kendi listesidir; listede olmayan bir modelin adını yazabilirsin. Task Panel key'i OpenClaw'a verir; kendisi saklamaz, göstermez ve yedeklere koymaz.

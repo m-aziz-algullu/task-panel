@@ -248,11 +248,13 @@ const tr = {
   agentPage: {
     title: "Ajan",
     subtitle:
-      "Ajan iki yöntemle çalışabilir: Claude üyeliğinle ya da bir API key ile. İkisini de kurabilir, istediğin zaman birinden diğerine geçebilirsin.",
+      "Ajan iki yöntemle çalışabilir: bir API key ile ya da Claude üyeliğinle. İkisini de kurabilir, istediğin zaman birinden diğerine geçebilirsin.",
     disabled: "Ajan bu kurulumda kapalı (plain imaj ya da TASKPANEL_AGENT=off).",
     activeNow: "Şu an aktif yöntem",
     active: "Aktif",
-    inactive: "Kapalı",
+    inactive: "Pasif",
+    activeHint: "Ajan bu yöntemi kullanıyor",
+    inactiveHint: "Ajan bu yöntemi kullanmıyor",
     methodSubscription: "Claude üyeliği",
     methodApiKey: "API key",
     subscriptionHint: "Ajan kendi Claude hesabınla, Claude Code üzerinden çalışır. Kullanım üyeliğinin limitinden düşer.",
@@ -269,6 +271,7 @@ const tr = {
     gatewayError: "OpenClaw'a bağlanılamadı",
     version: "Sürüm {version}",
     stateReady: "Çalışıyor",
+    stateStandby: "Geçişe hazır",
     stateReadyAt: "Son yanıt {when}",
     stateUntested: "Henüz denenmedi",
     stateMissing: "Kurulmadı",

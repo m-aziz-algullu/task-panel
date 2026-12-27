@@ -248,11 +248,13 @@ const en = {
   agentPage: {
     title: "Agent",
     subtitle:
-      "The agent can work in two ways: with your Claude membership or with an API key. You can set up both and switch from one to the other whenever you like.",
+      "The agent can work in two ways: with an API key or with your Claude membership. You can set up both and switch from one to the other whenever you like.",
     disabled: "The agent is off in this installation (plain image or TASKPANEL_AGENT=off).",
     activeNow: "Active method",
     active: "Active",
-    inactive: "Off",
+    inactive: "Inactive",
+    activeHint: "The agent uses this method",
+    inactiveHint: "The agent doesn't use this method",
     methodSubscription: "Claude membership",
     methodApiKey: "API key",
     subscriptionHint: "The agent works with your own Claude account, through Claude Code. Its use counts towards your plan's limits.",
@@ -269,6 +271,7 @@ const en = {
     gatewayError: "Couldn't connect to OpenClaw",
     version: "Version {version}",
     stateReady: "Working",
+    stateStandby: "Ready to switch",
     stateReadyAt: "Last answer {when}",
     stateUntested: "Not tested yet",
     stateMissing: "Not set up",

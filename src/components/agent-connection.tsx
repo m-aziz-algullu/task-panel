@@ -76,11 +76,15 @@ const STATE_CLASS: Record<ConnectionState["state"], string> = {
   failing: "bg-red-500/15 text-red-700 dark:text-red-400",
 };
 
-export function StateBadge({ method, state }: { method: AgentMethod; state: ConnectionState }) {
+/** A method that would work but isn't the active one is "ready to switch", so that only the active one says "working". */
+export function StateBadge({ method, state, active = true }: { method: AgentMethod; state: ConnectionState; active?: boolean }) {
   const { t } = useI18n();
+  const standby = !active && state.state === "ready";
   return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATE_CLASS[state.state]}`}>
-      {t(stateLabel(method, state))}
+    <span
+      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${standby ? "bg-surface-2 text-fg" : STATE_CLASS[state.state]}`}
+    >
+      {t(standby ? "agentPage.stateStandby" : stateLabel(method, state))}
     </span>
   );
 }

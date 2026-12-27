@@ -93,9 +93,9 @@ Give a routine a schedule and it creates its task when it's due. Here a news sum
 
 ## The agent's two methods
 
-The **Agent** page has the two methods side by side. Both can be set up, one is active, and one click switches to the other. A new installation starts on the API key: once one is saved, the agent is ready to work. The top of the page always says which one is active, with which model, whether it works, and which task the agent is on; it follows changes by itself.
+The **Agent** page has the two methods side by side: the API key on the left, the Claude membership on the right. Both can be set up, one is active, and one click switches to the other; the band on top of each card says whether that method is active or inactive. A new installation starts on the API key: once one is saved, the agent is ready to work. The top of the page always says which one is active, with which model, whether it works, and which task the agent is on; it follows changes by itself.
 
-![Agent page with the active method, the Claude membership and the API key](docs/screenshots/agent-light.png)
+![Agent page with the active method, the API key and the Claude membership](docs/screenshots/agent-light.png)
 
 - **Claude membership:** the agent works with your own Claude account through Claude Code, within your plan's limits. You sign in once in a terminal; the page lists the steps ([more below](#agent-sign-in-with-your-claude-account)).
 - **API key:** pick the provider, paste its key, pick the model, and press *Save and test*. The model list is the provider's own; one that isn't listed can be typed in. Task Panel hands the key to OpenClaw and doesn't store it, show it or put it in backups.

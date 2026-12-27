@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRightLeft, Check, FlaskConical, LoaderCircle } from "lucide-react";
+import { ArrowRightLeft, Check, CircleCheck, CirclePause, FlaskConical, LoaderCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
@@ -66,17 +66,20 @@ export function MethodCard({
   return (
     <section
       aria-label={t(METHOD_LABEL[method])}
-      className={`flex min-w-0 flex-col gap-4 rounded-lg border p-4 ${active ? "border-agent ring-2 ring-agent/20" : "border-border"}`}
+      data-active={active}
+      className={`flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg border px-4 pb-4 ${active ? "border-agent bg-surface ring-2 ring-agent/30" : "border-dashed border-border"}`}
     >
+      <p
+        className={`-mx-4 flex flex-wrap items-center gap-x-2 px-4 py-2 text-sm ${active ? "bg-agent text-white dark:text-gray-950" : "bg-surface-2 text-muted"}`}
+      >
+        {active ? <CircleCheck className="size-4 shrink-0" /> : <CirclePause className="size-4 shrink-0" />}
+        <span className="font-semibold">{t(active ? "agentPage.active" : "agentPage.inactive")}</span>
+        <span>{t(active ? "agentPage.activeHint" : "agentPage.inactiveHint")}</span>
+      </p>
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <MethodIcon method={method} className="size-4 text-agent" />
+          <MethodIcon method={method} className={`size-4 ${active ? "text-agent" : "text-muted"}`} />
           <h2 className="text-base font-semibold">{t(METHOD_LABEL[method])}</h2>
-          <span
-            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${active ? "bg-agent text-white dark:text-gray-950" : "bg-surface-2 text-muted"}`}
-          >
-            {t(active ? "agentPage.active" : "agentPage.inactive")}
-          </span>
         </div>
         <p className="text-xs text-muted">{hint}</p>
       </div>
@@ -85,7 +88,7 @@ export function MethodCard({
         <div className="flex min-w-0 flex-1 basis-40 flex-col gap-1">
           {name && <span className="text-sm font-medium break-words">{name}</span>}
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            <StateBadge method={method} state={state} />
+            <StateBadge method={method} state={state} active={active} />
             {state.state === "ready" && (
               <span>
                 <Fill text={t("agentPage.stateReadyAt")} slot="when">

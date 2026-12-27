@@ -22,8 +22,9 @@ function ActiveNow({ status }: { status: AgentStatus }) {
   const { method } = connection;
   const state = states[method];
   const waiting = gateway.state !== "ready";
-  const stuck = state.state === "failing" || state.state === "missing";
+  const stuck = state.state === "failing";
   const working = activity.running.length > 0;
+  const missing = !waiting && !working && state.state === "missing";
 
   return (
     <section
@@ -60,13 +61,19 @@ function ActiveNow({ status }: { status: AgentStatus }) {
             </span>
           </p>
         ))}
-        {!working && (
+        {missing && (
+          <p className="mb-1 flex items-start gap-2 rounded-lg border border-amber-500/60 bg-amber-500/15 p-3 text-base font-semibold text-amber-900 dark:text-amber-200">
+            <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
+            {t("agentPage.activityMissing")}
+          </p>
+        )}
+        {!working && !missing && (
           <p className="flex items-baseline gap-2">
             <span
               className={`size-2 shrink-0 rounded-full ${waiting ? "bg-amber-500" : stuck ? "bg-red-500" : "bg-green-500"}`}
               aria-hidden
             />
-            {t(waiting ? "agentPage.activityWaiting" : state.state === "missing" ? "agentPage.activityMissing" : stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
+            {t(waiting ? "agentPage.activityWaiting" : stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
           </p>
         )}
         {activity.queued > 0 && (
@@ -113,8 +120,8 @@ export function AgentPage({
             </p>
           )}
           <div className="grid items-start gap-6 lg:grid-cols-2">
-            <MembershipCard status={status} container={container} />
             <ApiKeyCard status={status} container={container} />
+            <MembershipCard status={status} container={container} />
           </div>
           <p className="text-xs text-muted">{t("agentPage.controlUiHint")}</p>
         </>
