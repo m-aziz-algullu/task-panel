@@ -6,10 +6,19 @@ import { listComments, loadTask } from "../data";
 import { GatewayUnavailableError, gatewayRequest } from "../openclaw/client";
 import { gatewayConnection } from "../openclaw/connection";
 import type { LimitMode, RunStatus, Status, Task } from "../types";
-import { isClaudeAuthError } from "./claude-auth";
-import { noteRunAnswered, noteRunFailure } from "./claude-health";
+import { noteRunAnswered, noteRunFailure, readConnection } from "./connection";
+import {
+  connectionProblem,
+  isFailedTurnNotice,
+  refModel,
+  refProvider,
+  runTarget,
+  turnTarget,
+  type TurnTarget,
+} from "./connection-shape";
 import { continuesAfterRun, continuesSession, followUpInput, runTokens, type SessionContext } from "./continuation";
 import { buildFollowUpPrompt, buildRunPrompt, parseRunReport } from "./prompt";
+import { providerName } from "./providers";
 import { errorText, turnReply } from "./reply";
 import {
   adminCommentsSince,
@@ -28,6 +37,7 @@ import {
 import { getAgentSettings } from "./settings";
 import { effectiveThinking, type AgentSettings } from "./settings-shape";
 import { systemCommentBody } from "./system-comments";
+import { createSession, explainFailure, retargetSession, type TurnStarted } from "./turns";
 
 const { tags } = schema;
 
@@ -38,25 +48,41 @@ const WAIT_SLICE_MS = 10_000;
 const DEADLINE_GRACE_MS = 60_000;
 
 type WaitResult = { status?: string; error?: unknown; message?: string };
-type TurnStarted = { runId?: string; runStarted?: boolean; runError?: { message?: string } };
 
 /**
  * A follow-up starts a new conversation instead: the one it was meant to continue
- * doesn't exist (anymore), or it has grown too big to carry on.
+ * doesn't exist (anymore), belongs to another method or provider, or has grown too
+ * big to carry on.
  */
 class NewSessionNeeded extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+type SessionUsage = { totals?: { totalTokens?: number }; cacheStatus?: { status?: string } };
+
+let usageRequests = 0;
+
 /**
  * The OpenClaw session's token total so far; null when it can't be read (not
  * recorded yet right after the session starts, or the call failed). Throws
  * GatewayUnavailableError while the Gateway is unreachable.
+ *
+ * OpenClaw counts in the background and answers with what it has until then; `final`
+ * waits for the new count, for a total that has to include the turn that just ended.
  */
-async function sessionTokens(sessionKey: string): Promise<number | null> {
+async function sessionTokens(sessionKey: string, { final = false } = {}): Promise<number | null> {
   try {
-    const usage = await gatewayRequest<{ totals?: { totalTokens?: number } }>("sessions.usage", { key: sessionKey });
-    return usage.totals?.totalTokens ?? null;
+    for (let attempt = 1; ; attempt++) {
+      const usage = await gatewayRequest<SessionUsage>("sessions.usage", {
+        key: sessionKey,
+        // How many sessions to list, and there is one. OpenClaw repeats the same answer to
+        // the same question for half a minute, so each question is a little different.
+        limit: 1 + (usageRequests++ % 1_000),
+      });
+      const counted = !usage.cacheStatus || usage.cacheStatus.status === "fresh";
+      if (counted || !final || attempt === 8) return usage.totals?.totalTokens ?? null;
+      await sleep(400);
+    }
   } catch (error) {
     if (error instanceof GatewayUnavailableError) throw error;
     return null;
@@ -83,28 +109,38 @@ function finalReply(run: RunRow, result: unknown): Promise<string | null> {
 }
 
 /**
- * A run that ended with an error. When Claude Code refused to authenticate, the
- * comment says to sign in again instead of showing a bare error, and the agent
- * page shows the sign-in as expired (`noteRunFailure`).
+ * The comment a failed run leaves: what to do about it when the connection to the
+ * model is to blame, the error itself when it isn't.
  */
-function failure(reason: string) {
-  const key = isClaudeAuthError(reason) ? "agentRun.systemClaudeSignIn" : "agentRun.systemFailed";
-  return {
-    status: "failed" as const,
-    error: reason,
-    comment: { author: "system" as const, body: systemCommentBody(key, { error: reason }) },
-  };
+function failureComment(target: TurnTarget | null, error: string): string {
+  if (!target) return systemCommentBody("agentRun.systemFailed", { error });
+  const provider = target.method === "subscription" ? "Claude" : providerName(target.provider);
+  switch (connectionProblem(target.method, error)) {
+    case "setup":
+    case "auth":
+      return target.method === "subscription"
+        ? systemCommentBody("agentRun.systemClaudeSignIn", { error })
+        : systemCommentBody("agentRun.systemKeyRefused", { provider, error });
+    case "credit":
+      return systemCommentBody("agentRun.systemNoCredit", { provider, error });
+    case "limit":
+      return systemCommentBody("agentRun.systemLimit", { provider, error });
+    case "model":
+      return systemCommentBody("agentRun.systemNoModel", { provider, model: refModel(target.model), error });
+    case "unreachable":
+      return systemCommentBody("agentRun.systemUnreachable", { provider, error });
+    default:
+      return systemCommentBody("agentRun.systemFailed", { error });
+  }
 }
 
-/** OpenClaw's notice for a turn that failed before the model replied. */
-function isFailedTurnNotice(reply: string | null): boolean {
-  return !!reply && /^\s*your request couldn[’']t be completed\b/i.test(reply);
-}
-
-/** Ends the run as failed and records what the error says about the Claude sign-in. */
-async function failRun(db: Db, run: RunRow, reason: string, extra: { tokensUsed?: number; moveTo?: Status } = {}) {
-  await noteRunFailure(db, reason);
-  await finalizeRun(db, run, { ...failure(reason), ...extra });
+/** Ends the run as failed and records what the failure says about the connection. */
+async function failRun(db: Db, run: RunRow, text: string, extra: { tokensUsed?: number; moveTo?: Status } = {}) {
+  const target = runTarget(run);
+  const error = target ? await explainFailure(db, target, text) : text;
+  if (target) await noteRunFailure(db, target, error);
+  const comment = { author: "system" as const, body: failureComment(target, error) };
+  await finalizeRun(db, run, { status: "failed", error, comment, ...extra });
 }
 
 export class AgentWorker {
@@ -189,30 +225,44 @@ export class AgentWorker {
     await enqueueRun(db, run.taskId, followUpInput({ ...run, limitMode: run.limitMode as LimitMode }), "comment", run);
   }
 
-  private async dispatch(db: Db, run: RunRow) {
-    const task = await loadTask(db, run.taskId);
+  private async dispatch(db: Db, claimed: RunRow) {
+    const task = await loadTask(db, claimed.taskId);
     if (!task || !gatewayConnection()) {
-      await finalizeRun(db, run, { status: "failed", error: task ? "agent disabled" : "task not found" });
+      await finalizeRun(db, claimed, { status: "failed", error: task ? "agent disabled" : "task not found" });
       return;
     }
     const settings = await getAgentSettings(db);
+
+    // Decided now, not when it was queued: a run waiting through a switch takes the new method.
+    const { connection } = await readConnection(db);
+    const target = turnTarget(connection, connection.method, claimed.model);
+    if (!target) {
+      await finalizeRun(db, claimed, {
+        status: "failed",
+        error: "no connection to a model",
+        comment: { author: "system", body: systemCommentBody("agentRun.systemNotConnected") },
+      });
+      return;
+    }
+    const run: RunRow = { ...claimed, method: target.method, usedModel: target.model };
+    await updateRun(db, run.id, { method: run.method, usedModel: run.usedModel });
 
     let started: TurnStarted;
     let current = run;
     try {
       if (run.continuesRunId) {
         try {
-          ({ started, run: current } = await this.sendFollowUp(db, run, task));
+          ({ started, run: current } = await this.sendFollowUp(db, run, task, target));
         } catch (error) {
           // The conversation is gone (never started, deleted or reset) or too big:
           // start a new one that sees the whole task and its comments instead.
           if (!(error instanceof NewSessionNeeded) && !/session not found/i.test(errorText(error))) throw error;
           current = { ...run, sessionKey: newSessionKey(run.taskId), continuesRunId: null, usageBaseline: 0 };
           await updateRun(db, run.id, { sessionKey: current.sessionKey, continuesRunId: null, usageBaseline: 0 });
-          started = await this.createSession(db, current, task, settings);
+          started = await this.startConversation(db, current, task, target, settings);
         }
       } else {
-        started = await this.createSession(db, run, task, settings);
+        started = await this.startConversation(db, run, task, target, settings);
       }
     } catch (error) {
       if (error instanceof GatewayUnavailableError) {
@@ -238,7 +288,13 @@ export class AgentWorker {
   }
 
   /** The first turn of a task's conversation: a new OpenClaw session with the whole task. */
-  private async createSession(db: Db, run: RunRow, task: Task, settings: AgentSettings): Promise<TurnStarted> {
+  private async startConversation(
+    db: Db,
+    run: RunRow,
+    task: Task,
+    target: TurnTarget,
+    settings: AgentSettings,
+  ): Promise<TurnStarted> {
     const [comments, tagRows] = await Promise.all([
       listComments(db, task.id),
       task.tagIds.length
@@ -254,27 +310,32 @@ export class AgentWorker {
       limitMode: run.limitMode as LimitMode,
       timeoutSeconds: run.timeoutSeconds,
     });
-    return gatewayRequest<TurnStarted>(
-      "sessions.create",
+    return createSession(
       {
-        // No idempotency key: the Gateway only takes one from device-paired clients.
-        // The unique session key (renewed on requeue) keeps a run from starting twice.
         key: run.sessionKey,
         // Labels must be unique in OpenClaw; the session key's tail differs per attempt.
         label: `Task #${task.id} · ${run.sessionKey.slice(-8)} · ${task.title}`.slice(0, 120),
         message,
         timeoutMs: run.timeoutSeconds * 1000,
-        ...(run.agentId ? { agentId: run.agentId } : {}),
-        ...(run.model ? { model: run.model } : {}),
-        thinkingLevel: effectiveThinking(run.thinking),
+        agentId: run.agentId,
+        thinking: effectiveThinking(run.thinking),
       },
-      { timeoutMs: 60_000, connectTimeoutMs: 15_000 },
+      target,
     );
   }
 
   /** A follow-up turn in the task's existing session, with just what's new. */
-  private async sendFollowUp(db: Db, run: RunRow, task: Task): Promise<{ started: TurnStarted; run: RunRow }> {
+  private async sendFollowUp(
+    db: Db,
+    run: RunRow,
+    task: Task,
+    target: TurnTarget,
+  ): Promise<{ started: TurnStarted; run: RunRow }> {
     const previous = run.continuesRunId ? await runById(db, run.continuesRunId) : null;
+    // A conversation stays with the method and provider it was held on.
+    if (previous?.method !== target.method || refProvider(previous.usedModel ?? "") !== target.provider) {
+      throw new NewSessionNeeded(run.sessionKey);
+    }
     const since = new Date(previous?.startedAt ?? previous?.createdAt ?? 0);
     const newComments = (await listComments(db, task.id)).filter(
       (comment) => comment.author === "user" && new Date(comment.createdAt) > since,
@@ -292,15 +353,13 @@ export class AgentWorker {
     if (!continuesSession(described.session)) throw new NewSessionNeeded(run.sessionKey);
     // Without it the run would be charged the whole conversation so far, and a hard
     // budget would end it at once; a new session counts from zero instead.
-    const usageBaseline = await sessionTokens(run.sessionKey);
+    const usageBaseline = await sessionTokens(run.sessionKey, { final: true });
     if (usageBaseline == null) throw new NewSessionNeeded(run.sessionKey);
     await updateRun(db, run.id, { usageBaseline });
-    await gatewayRequest("sessions.patch", {
-      key: run.sessionKey,
-      ...(run.agentId ? { agentId: run.agentId } : {}),
-      ...(run.model ? { model: run.model } : {}),
-      thinkingLevel: effectiveThinking(run.thinking),
-    });
+    await retargetSession(
+      { key: run.sessionKey, agentId: run.agentId, thinking: effectiveThinking(run.thinking) },
+      target,
+    );
     const started = await gatewayRequest<TurnStarted>(
       "sessions.send",
       {
@@ -323,11 +382,12 @@ export class AgentWorker {
   /** Follows a running run until it ends, enforcing the hard budget and the time limit. */
   private async watch(db: Db, run: RunRow) {
     const settings = await getAgentSettings(db);
+    const target = runTarget(run);
     const startedAt = run.startedAt ? new Date(run.startedAt).getTime() : Date.now();
     const deadline = startedAt + run.timeoutSeconds * 1000 + DEADLINE_GRACE_MS;
     let tokensUsed = run.tokensUsed;
-    const spent = async () => {
-      const total = await sessionTokens(run.sessionKey).catch(() => null);
+    const spent = async (options?: { final: boolean }) => {
+      const total = await sessionTokens(run.sessionKey, options).catch(() => null);
       return total == null ? tokensUsed : runTokens(total, run.usageBaseline);
     };
 
@@ -392,7 +452,7 @@ export class AgentWorker {
       // "timeout" means only that this wait slice ended; the run goes on.
       if (waited === "timeout" || waited === "pending" || waited === "running" || waited === "") continue;
 
-      tokensUsed = await spent();
+      tokensUsed = await spent({ final: true });
       if (waited === "cancelled" || waited === "aborted") {
         await finalizeRun(db, run, {
           status: "aborted",
@@ -412,13 +472,11 @@ export class AgentWorker {
       // app says so, so every run leaves a comment behind.
       if ((await runStatus(db, run.id)) !== "running") return;
       const reply = await finalReply(run, result);
-      // OpenClaw can end a turn Claude never took with its "Your request couldn't be
-      // completed: …" notice as the final message: a failed run, not a report.
-      if (isFailedTurnNotice(reply) && isClaudeAuthError(reply)) {
-        await failRun(db, run, reply!, { tokensUsed, moveTo: settings.statusOnBlocked });
+      if (target && isFailedTurnNotice(target.method, reply)) {
+        await failRun(db, run, reply, { tokensUsed, moveTo: settings.statusOnBlocked });
         return;
       }
-      if (reply) await noteRunAnswered(db);
+      if (reply && target) await noteRunAnswered(db, target);
       const report = parseRunReport(reply);
       await finalizeRun(
         db,

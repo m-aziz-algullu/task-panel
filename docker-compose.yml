@@ -12,6 +12,10 @@ services:
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Istanbul}
       # Optional: your own setup code instead of the generated one.
       # SETUP_TOKEN: ${SETUP_TOKEN}
+    # Lets the agent reach a model server on this machine (Ollama, LM Studio, …)
+    # as http://host.docker.internal:11434.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # The bundled OpenClaw agent's memory, sessions, provider keys and skills.
       - app-data:/data

@@ -271,4 +271,14 @@ export const MIGRATIONS: { version: number; statements: string[] }[] = [
       `ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_trigger_check CHECK (trigger IN ('manual', 'tag', 'comment', 'routine', 'request'))`,
     ],
   },
+  {
+    version: 16,
+    statements: [
+      // How a run reached its model (the Claude membership or an API key) and which one
+      // it was, filled in when it starts. A follow-up carries on in the same OpenClaw
+      // session only while both still hold.
+      `ALTER TABLE agent_runs ADD COLUMN method text CHECK (method IN ('subscription', 'api_key'))`,
+      `ALTER TABLE agent_runs ADD COLUMN used_model text`,
+    ],
+  },
 ];

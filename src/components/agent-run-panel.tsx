@@ -7,7 +7,7 @@ import { startAgentRun, stopAgentRun } from "@/app/actions";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
 import type { AgentOptions } from "@/lib/agent/options";
-import { claudeAuthLabel } from "./agent-page";
+import { refModel } from "@/lib/agent/connection-shape";
 import { DEFAULT_THINKING, MAX_TOKEN_LIMIT, MIN_TOKEN_LIMIT } from "@/lib/agent/settings-shape";
 import {
   ACTIVE_RUN_STATUSES,
@@ -19,6 +19,7 @@ import {
   type RunStatus,
   type TokenPreset,
 } from "@/lib/types";
+import { METHOD_LABEL, connectionName, stateLabel } from "./agent-connection";
 
 export const RUN_STATUS_LABEL: Record<RunStatus, MessageKey> = {
   queued: "agentRun.statusQueued",
@@ -61,12 +62,13 @@ type Form = AgentRunInput & { preset: TokenPreset | "custom" };
 
 /** The previous run's settings when there is one (a follow-up usually wants the same), else the defaults. */
 function initialForm(options: AgentOptions, previous: AgentRun | null): Form {
-  const { settings } = options;
+  const { settings, models } = options;
   if (previous) {
     const preset = TOKEN_PRESETS.find((p) => settings.tokenPresets[p] === previous.tokenLimit) ?? "custom";
     return {
       agentId: previous.agentId,
-      model: previous.model,
+      // The other method's models are not to be had on this one.
+      model: models.some((model) => model.ref === previous.model) ? previous.model : null,
       thinking: previous.thinking,
       timeoutSeconds: previous.timeoutSeconds,
       tokenLimit: previous.tokenLimit,
@@ -76,7 +78,7 @@ function initialForm(options: AgentOptions, previous: AgentRun | null): Form {
   }
   return {
     agentId: settings.agentId,
-    model: settings.model,
+    model: null,
     thinking: settings.thinking,
     timeoutSeconds: settings.timeoutSeconds,
     tokenLimit: settings.tokenPresets[settings.defaultPreset],
@@ -155,9 +157,9 @@ export function AgentRunPanel({ taskId, run, onChange }: AgentRunPanelProps) {
 
   const thinkingLevels = useMemo(() => {
     if (!options || !form) return [];
-    const model = options.models.find((m) => m.ref === form.model);
-    const levels = model ? model.thinkingLevels : options.models.flatMap((m) => m.thinkingLevels);
-    return [...new Set(levels)];
+    // The first one is the method's own, which a run without a choice gets.
+    const model = options.models.find((m) => m.ref === form.model) ?? options.models[0];
+    return model?.thinkingLevels ?? [];
   }, [options, form]);
 
   const give = () => {
@@ -188,6 +190,8 @@ export function AgentRunPanel({ taskId, run, onChange }: AgentRunPanelProps) {
   };
 
   const connected = options?.status.state === "ready";
+  const stuck = options?.state.state === "failing" || options?.state.state === "missing";
+  const ownModel = options && connectionName(options.connection, options.connection.method);
 
   return (
     <section
@@ -212,7 +216,7 @@ export function AgentRunPanel({ taskId, run, onChange }: AgentRunPanelProps) {
           <p className="text-xs text-muted">
             {t("agentRun.tokens", { used: compact.format(run.tokensUsed), limit: compact.format(run.tokenLimit) })} ·{" "}
             {t(run.limitMode === "hard" ? "agentRun.hard" : "agentRun.soft")}
-            {run.model && ` · ${run.model}`}
+            {run.usedModel && ` · ${refModel(run.usedModel)}`}
           </p>
           <button type="button" className="btn btn-danger self-start" disabled={pending} onClick={stop}>
             <Square className="size-3.5" /> {t("agentRun.stop")}
@@ -225,14 +229,15 @@ export function AgentRunPanel({ taskId, run, onChange }: AgentRunPanelProps) {
       {options && connected && (
         <p
           className={`flex flex-wrap items-center gap-1 text-xs ${
-            options.claude.state === "connected" ? "text-muted" : "text-amber-700 dark:text-amber-400"
+            stuck ? "text-amber-700 dark:text-amber-400" : "text-muted"
           }`}
         >
-          {t("agentPage.claudeTitle")}: {t(claudeAuthLabel(options.claude))}
-          {options.claude.state === "connected" && options.claude.method === "subscription" && (
-            <> · {t("agentPage.methodSubscription")}</>
-          )}
-          {options.claude.state !== "connected" && (
+          <span className="min-w-0 break-words">
+            {t(METHOD_LABEL[options.connection.method])}
+            {ownModel && ` · ${ownModel}`}
+            {stuck && `: ${t(stateLabel(options.connection.method, options.state))}`}
+          </span>
+          {stuck && (
             <Link href={`/${locale}/agent`} className="font-semibold underline underline-offset-2">
               {t("agentPage.openPage")}
             </Link>

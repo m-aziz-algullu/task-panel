@@ -9,12 +9,14 @@ vi.hoisted(() => {
 vi.mock("server-only", () => ({}));
 vi.mock("next/server", () => ({ connection: async () => {} }));
 
+import { recordHealth, writeConnection } from "@/lib/agent/connection";
+import { turnTarget } from "@/lib/agent/connection-shape";
 import { claimNextRun, enqueueRun, finalizeRun } from "@/lib/agent/runs";
 import { schema, type Db } from "@/lib/db";
 import { readPanelVersion } from "@/lib/live";
 import { addPerson, resetDb } from "./helpers";
 
-const { tasks, tags, routines, taskRequests, users } = schema;
+const { appSettings, tasks, tags, routines, taskRequests, users } = schema;
 
 let db: Db;
 let last: string;
@@ -34,7 +36,7 @@ beforeEach(async () => {
 
 describe("panel version", () => {
   it("stays the same while nothing happens, also on an empty panel", async () => {
-    expect(last).toMatch(/^[0-9a-f]{32}$/);
+    expect(last).toMatch(/^[0-9a-f]{32}-disabled$/);
     expect(await changed()).toBe(false);
   });
 
@@ -74,6 +76,16 @@ describe("panel version", () => {
     expect(await changed()).toBe(true);
     await finalizeRun(db, run, { status: "failed", error: "boom" });
     expect(await changed()).toBe(true);
+    expect(await changed()).toBe(false);
+  });
+
+  it("follows the agent's connection, but no other setting", async () => {
+    const connection = { method: "subscription" as const, subscription: { model: "claude-opus-5-5" }, apiKey: null };
+    await writeConnection(db, connection);
+    expect(await changed()).toBe(true);
+    await recordHealth(db, turnTarget(connection)!, { ok: true, source: "run" });
+    expect(await changed()).toBe(true);
+    await db.insert(appSettings).values({ key: "push.vapid", value: "{}" });
     expect(await changed()).toBe(false);
   });
 

@@ -38,7 +38,8 @@ vi.mock("@/lib/agent/reply", async (importOriginal) => ({
   turnReply: vi.fn(async () => gateway.reply),
 }));
 
-import { readClaudeHealth } from "@/lib/agent/claude-health";
+import { readConnection, writeConnection } from "@/lib/agent/connection";
+import type { AgentConnection } from "@/lib/agent/connection-shape";
 import { enqueueRun, finalizeRun, runById } from "@/lib/agent/runs";
 import { AgentWorker } from "@/lib/agent/worker";
 import { schema, type Db } from "@/lib/db";
@@ -71,6 +72,20 @@ async function taskStatus(taskId: number): Promise<string | undefined> {
   return row?.status;
 }
 
+/** The active method with DeepSeek set up next to the membership. */
+async function use(method: AgentConnection["method"], apiKey: Partial<NonNullable<AgentConnection["apiKey"]>> = {}) {
+  await writeConnection(db, {
+    method,
+    subscription: { model: "claude-sonnet-5-5" },
+    apiKey: { provider: "deepseek", model: "deepseek-v4-pro", baseUrl: null, ...apiKey },
+  });
+}
+
+async function systemComment(taskId: number) {
+  const [comment] = await db.select().from(taskComments).where(eq(taskComments.taskId, taskId));
+  return JSON.parse(comment.body) as { key: string; vars?: Record<string, string> };
+}
+
 /** Runs the worker until it has nothing left in flight. */
 async function work(): Promise<void> {
   worker.poke();
@@ -91,6 +106,7 @@ beforeEach(async () => {
     "sessions.usage": () => ({ totals: { totalTokens: 1_000 } }),
     "agent.wait": () => ({ status: "ok" }),
     "sessions.abort": () => ({}),
+    "models.list": () => ({ models: [], providerOutcomes: [{ provider: "deepseek", status: "ready" }] }),
   };
 });
 
@@ -158,7 +174,13 @@ describe("agent worker", () => {
       const first = (await enqueueRun(db, taskId, input, "manual"))!;
       const [row] = await db
         .update(schema.agentRuns)
-        .set({ status: "blocked", startedAt: new Date(Date.now() - 60_000), finishedAt: new Date() })
+        .set({
+          status: "blocked",
+          startedAt: new Date(Date.now() - 60_000),
+          finishedAt: new Date(),
+          method: "subscription",
+          usedModel: "anthropic/claude-sonnet-5-5",
+        })
         .where(eq(schema.agentRuns.id, first.id))
         .returning();
       await db.insert(taskComments).values({ taskId, author: "user", body: "Try the other shop too." });
@@ -217,11 +239,7 @@ describe("agent worker", () => {
 
   describe("Claude sign-in", () => {
     const expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
-
-    async function systemComment(taskId: number) {
-      const [comment] = await db.select().from(taskComments).where(eq(taskComments.taskId, taskId));
-      return JSON.parse(comment.body) as { key: string; vars: { error: string } };
-    }
+    const health = async () => (await readConnection(db)).health.subscription;
 
     it("marks the sign-in expired and says to sign in again when Claude Code can't authenticate", async () => {
       const taskId = await task();
@@ -231,7 +249,7 @@ describe("agent worker", () => {
 
       expect(await runById(db, run.id)).toMatchObject({ status: "failed", error: expired });
       expect(await systemComment(taskId)).toEqual({ key: "agentRun.systemClaudeSignIn", vars: { error: expired } });
-      expect(await readClaudeHealth(db)).toMatchObject({ ok: false, source: "run", error: expired });
+      expect(await health()).toMatchObject({ ok: false, source: "run", error: expired });
     });
 
     it("treats OpenClaw's failed-turn notice as a failed run, not as the agent's report", async () => {
@@ -242,7 +260,7 @@ describe("agent worker", () => {
 
       expect(await runById(db, run.id)).toMatchObject({ status: "failed" });
       expect((await systemComment(taskId)).key).toBe("agentRun.systemClaudeSignIn");
-      expect(await readClaudeHealth(db)).toMatchObject({ ok: false, source: "run" });
+      expect(await health()).toMatchObject({ ok: false, source: "run" });
     });
 
     it("counts an answered run as proof that the sign-in works again", async () => {
@@ -255,17 +273,197 @@ describe("agent worker", () => {
       gateway.handlers["agent.wait"] = () => ({ status: "ok" });
       await enqueueRun(db, taskId, input, "manual");
       await work();
-      expect(await readClaudeHealth(db)).toMatchObject({ ok: true, source: "run", error: null });
+      expect(await health()).toMatchObject({ ok: true, source: "run", error: null });
     });
 
-    it("leaves the sign-in state alone for other errors", async () => {
+    it("leaves the sign-in state alone for errors that have nothing to do with it", async () => {
       const taskId = await task();
       await enqueueRun(db, taskId, input, "manual");
-      gateway.handlers["agent.wait"] = () => ({ status: "error", error: { message: "rate limit reached" } });
+      gateway.handlers["agent.wait"] = () => ({ status: "error", error: { message: "the disk is full" } });
       await work();
 
-      expect((await systemComment(taskId)).key).toBe("agentRun.systemFailed");
-      expect(await readClaudeHealth(db)).toBeNull();
+      expect(await systemComment(taskId)).toEqual({ key: "agentRun.systemFailed", vars: { error: "the disk is full" } });
+      expect(await health()).toBeNull();
     });
+  });
+
+  describe("the active method", () => {
+    it("decides what a run works on, and the run remembers it", async () => {
+      const first = (await enqueueRun(db, await task(), input, "manual"))!;
+      await work();
+      expect(called("sessions.create")[0].params).toMatchObject({
+        model: "anthropic/claude-sonnet-5-5",
+        agentRuntime: "claude-cli",
+        thinkingLevel: "medium",
+      });
+      expect(await runById(db, first.id)).toMatchObject({ method: "subscription", usedModel: "anthropic/claude-sonnet-5-5" });
+
+      await use("api_key");
+      const second = (await enqueueRun(db, await task(), { ...input, model: "deepseek/deepseek-flash" }, "manual"))!;
+      await work();
+      expect(called("sessions.create")[1].params).toMatchObject({ model: "deepseek/deepseek-flash", agentRuntime: "openclaw" });
+      expect(await runById(db, second.id)).toMatchObject({ method: "api_key", usedModel: "deepseek/deepseek-flash" });
+      expect((await readConnection(db)).health.api_key).toMatchObject({ ok: true, source: "run", model: "deepseek/deepseek-flash" });
+    });
+
+    it("applies to a run that was queued before the switch", async () => {
+      const run = (await enqueueRun(db, await task(), { ...input, model: "anthropic/claude-opus-5-5" }, "manual"))!;
+      await use("api_key");
+      await work();
+      expect(called("sessions.create")[0].params).toMatchObject({ model: "deepseek/deepseek-v4-pro" });
+      expect(await runById(db, run.id)).toMatchObject({ status: "done", usedModel: "deepseek/deepseek-v4-pro" });
+    });
+
+    it("has the provider's models listed before each turn", async () => {
+      await use("api_key");
+      await enqueueRun(db, await task(), input, "manual");
+      await work();
+      const order = gateway.calls.map((call) => call.method);
+      expect(called("models.list")[0].params).toMatchObject({ provider: "deepseek", refresh: true });
+      expect(order.indexOf("models.list")).toBeLessThan(order.indexOf("sessions.create"));
+    });
+
+    it("asks again once Claude Code is known to OpenClaw, after a restart", async () => {
+      const run = (await enqueueRun(db, await task(), input, "manual"))!;
+      let listed = false;
+      gateway.handlers["models.list"] = () => {
+        listed = true;
+        return { models: [] };
+      };
+      gateway.handlers["sessions.create"] = () => {
+        if (!listed) throw new Error('Runtime "claude-cli" is not available for anthropic/claude-sonnet-5-5.');
+        return { runId: "oc-1", runStarted: true };
+      };
+      await work();
+      expect(await runById(db, run.id)).toMatchObject({ status: "done" });
+    });
+
+    it("takes the nearest thinking level a model has", async () => {
+      await use("api_key");
+      const run = (await enqueueRun(db, await task(), input, "manual"))!;
+      gateway.handlers["sessions.create"] = ({ thinkingLevel }) => {
+        if (thinkingLevel === "medium") {
+          throw new Error('thinkingLevel "medium" is not supported for deepseek/deepseek-v4-pro (use off|low|high|ultra)');
+        }
+        return { runId: "oc-1", runStarted: true };
+      };
+      await work();
+      expect(called("sessions.create").map((call) => call.params.thinkingLevel)).toEqual(["medium", "low"]);
+      expect(await runById(db, run.id)).toMatchObject({ status: "done" });
+    });
+
+    it("starts a new conversation with the whole task when a follow-up comes after a switch", async () => {
+      const taskId = await task("pending");
+      const first = (await enqueueRun(db, taskId, input, "manual"))!;
+      await work();
+      const previous = (await runById(db, first.id))!;
+
+      await db.insert(taskComments).values({ taskId, author: "user", body: "Add a chart." });
+      await use("api_key");
+      const run = (await enqueueRun(db, taskId, input, "comment", previous))!;
+      await work();
+
+      expect(called("sessions.describe")).toHaveLength(0);
+      const second = called("sessions.create")[1].params;
+      expect(second).toMatchObject({ model: "deepseek/deepseek-v4-pro", agentRuntime: "openclaw" });
+      expect(second.key).not.toBe(previous.sessionKey);
+      expect(String(second.message)).toContain("Add a chart.");
+      expect(await runById(db, run.id)).toMatchObject({ status: "done", continuesRunId: null, method: "api_key" });
+    });
+
+    it("says what is missing when no connection is set up", async () => {
+      await writeConnection(db, { method: "api_key", subscription: { model: "claude-sonnet-5-5" }, apiKey: null });
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      await work();
+      expect(called("sessions.create")).toHaveLength(0);
+      expect(await runById(db, run.id)).toMatchObject({ status: "failed", method: null });
+      expect((await systemComment(taskId)).key).toBe("agentRun.systemNotConnected");
+    });
+
+    it.each([
+      ["agentRun.systemKeyRefused", "⚠️ Couldn't sign in to the AI service. Sign in again under Models."],
+      ["agentRun.systemNoCredit", "⚠️ The AI service reported a billing problem."],
+      ["agentRun.systemLimit", "⚠️ The AI service needs a short break. Please try again in a few minutes."],
+      ["agentRun.systemNoModel", "⚠️ This model was not found."],
+      ["agentRun.systemUnreachable", "⚠️ Couldn't connect to the AI service. Check your connection, then try again."],
+    ])("explains the failure on the task: %s", async (key, error) => {
+      await use("api_key");
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      gateway.handlers["agent.wait"] = () => ({ status: "error", error: { message: error } });
+      await work();
+      expect(await runById(db, run.id)).toMatchObject({ status: "failed", error });
+      expect(await systemComment(taskId)).toMatchObject({ key, vars: { provider: "DeepSeek", error } });
+      expect((await readConnection(db)).health.api_key).toMatchObject({ ok: false, source: "run", error });
+      // The membership has nothing to do with it.
+      expect((await readConnection(db)).health.subscription).toBeNull();
+    });
+
+    it("still says that the account is empty while OpenClaw rests the provider", async () => {
+      await use("api_key");
+      await enqueueRun(db, await task(), input, "manual");
+      gateway.handlers["agent.wait"] = () => ({ status: "error", error: { message: "⚠️ The AI service reported a billing problem." } });
+      await work();
+
+      // The next task is refused without a word about the account.
+      const taskId = await task();
+      const run = (await enqueueRun(db, taskId, input, "manual"))!;
+      gateway.handlers["models.list"] = () => ({
+        models: [{ id: "deepseek-v4-pro", available: false, unavailableReason: "cooldown" }],
+        providerOutcomes: [{ provider: "deepseek", status: "ready" }],
+      });
+      gateway.handlers["sessions.create"] = () => {
+        throw new Error('Runtime "openclaw" is not available for deepseek/deepseek-v4-pro. Refresh the model catalog and choose again.');
+      };
+      await work();
+      expect(await runById(db, run.id)).toMatchObject({ status: "failed" });
+      expect((await systemComment(taskId)).key).toBe("agentRun.systemNoCredit");
+      expect((await readConnection(db)).health.api_key).toMatchObject({ ok: false, error: "⚠️ The AI service reported a billing problem." });
+    });
+
+    it("asks for the models once more when OpenClaw's config changes meanwhile", async () => {
+      await use("api_key");
+      const run = (await enqueueRun(db, await task(), input, "manual"))!;
+      let asked = 0;
+      gateway.handlers["models.list"] = () => {
+        if (++asked === 1) throw new Error("Model catalog changed while preparing this result. Retry the request.");
+        return { models: [], providerOutcomes: [{ provider: "deepseek", status: "ready" }] };
+      };
+      await work();
+      expect(asked).toBe(2);
+      expect(await runById(db, run.id)).toMatchObject({ status: "done" });
+    });
+
+    it("finds out why where OpenClaw doesn't say", async () => {
+      await use("api_key");
+      const taskId = await task();
+      await enqueueRun(db, taskId, input, "manual");
+      gateway.handlers["models.list"] = () => ({ providerOutcomes: [{ provider: "deepseek", status: "auth-rejected" }] });
+      gateway.handlers["agent.wait"] = () => ({ status: "error", error: { message: "⚠️ OpenClaw couldn't finish this reply." } });
+      await work();
+      expect((await systemComment(taskId)).key).toBe("agentRun.systemKeyRefused");
+    });
+  });
+
+  it("waits for OpenClaw's count of the turn that just ended", async () => {
+    const run = (await enqueueRun(db, await task(), input, "manual"))!;
+    let ended = false;
+    gateway.handlers["agent.wait"] = () => {
+      ended = true;
+      return { status: "ok" };
+    };
+    let asked = 0;
+    gateway.handlers["sessions.usage"] = () => {
+      if (!ended) return { totals: { totalTokens: 0 }, cacheStatus: { status: "refreshing" } };
+      // The first answer after the turn is still the old count.
+      const counted = ++asked > 1;
+      return { totals: { totalTokens: counted ? 42_000 : 0 }, cacheStatus: { status: counted ? "fresh" : "refreshing" } };
+    };
+    await work();
+    expect(await runById(db, run.id)).toMatchObject({ status: "done", tokensUsed: 42_000 });
+    // Never the same question twice, or OpenClaw would repeat its last answer.
+    const limits = called("sessions.usage").map((call) => call.params.limit);
+    expect(new Set(limits).size).toBe(limits.length);
   });
 });

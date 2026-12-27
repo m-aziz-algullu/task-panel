@@ -3,6 +3,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { cache } from "react";
 import { getDb, schema, type Db } from "./db";
+import { gatewayStatus } from "./openclaw/client";
 
 const { tasks } = schema;
 
@@ -20,11 +21,13 @@ export async function readPanelVersion(db: Db): Promise<string> {
         (SELECT concat_ws(',', max(id), count(*) FILTER (WHERE status = 'queued'), count(*) FILTER (WHERE status = 'running')) FROM agent_runs),
         (SELECT concat_ws(',', count(*), count(*) FILTER (WHERE active)) FROM users),
         (SELECT string_agg(concat_ws(':', id, name, color), ',' ORDER BY id) FROM tags),
+        (SELECT string_agg(concat_ws(':', key, value), ',' ORDER BY key) FROM app_settings WHERE key LIKE 'agent.%'),
         (SELECT concat_ws(',', count(*), max(updated_at), max(last_run_at)) FROM routines)
       ))`,
     })
     .from(tasks);
-  return row.version;
+  // The agent going away or coming back changes the pages too, and only this process sees it.
+  return `${row.version}-${gatewayStatus().state}`;
 }
 
 /**

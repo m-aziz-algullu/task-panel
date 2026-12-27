@@ -23,6 +23,20 @@ async function panelBefore(emails: string[]) {
 const usernames = async (db: PGlite) =>
   (await db.query<{ username: string }>(`SELECT username FROM users ORDER BY id`)).rows.map((row) => row.username);
 
+describe("remembering how a run reached its model", () => {
+  it("knows nothing about the runs so far, and only takes the two methods", async () => {
+    const db = await panelBefore([]);
+    await db.exec(`INSERT INTO tasks (title, status, day, due_date) VALUES ('Old task', 'backlog', '2026-12-01', '2026-12-02')`);
+    await db.exec(`INSERT INTO agent_runs (task_id, status, trigger, timeout_seconds, token_limit, limit_mode, session_key)
+       VALUES (1, 'done', 'manual', 600, 0, 'soft', 'taskpanel:task-1:a')`);
+    await run(db, (version) => version > 13);
+    const { rows } = await db.query(`SELECT method, used_model FROM agent_runs`);
+    expect(rows).toEqual([{ method: null, used_model: null }]);
+    await db.exec(`UPDATE agent_runs SET method = 'api_key', used_model = 'deepseek/deepseek-v4-pro'`);
+    await expect(db.exec(`UPDATE agent_runs SET method = 'magic'`)).rejects.toThrow(/method_check/);
+  });
+});
+
 describe("moving to usernames and roles", () => {
   it("keeps the account as the admin, with a username from its email", async () => {
     const db = await panelBefore(["aziz@example.com"]);

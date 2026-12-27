@@ -12,11 +12,11 @@ import { pokeAgentWorker } from "./worker";
 
 const { agentRuns } = schema;
 
-/** A run with the settings page's defaults, as the agent tag starts it. */
+/** A run with the default settings on the connection's own model, as the agent tag starts it. */
 export function defaultRunInput(settings: AgentSettings): AgentRunInput {
   return {
     agentId: settings.agentId,
-    model: settings.model,
+    model: null,
     thinking: settings.thinking,
     timeoutSeconds: settings.timeoutSeconds,
     tokenLimit: settings.tokenPresets[settings.defaultPreset],

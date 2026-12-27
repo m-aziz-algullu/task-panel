@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { AgentPage } from "@/components/agent-page";
 import { getI18n } from "@/i18n/server";
-import { getClaudeStatus } from "@/lib/agent/claude-status";
+import { getAgentStatus } from "@/lib/agent/status";
+import { getDb } from "@/lib/db";
+import { panelVersion } from "@/lib/live";
 import { requireAdmin } from "@/lib/session";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -14,10 +16,11 @@ export async function generateMetadata(): Promise<Metadata> {
 async function AgentData() {
   await connection();
   await requireAdmin();
-  const status = await getClaudeStatus();
+  await panelVersion();
+  const status = await getAgentStatus(await getDb());
   return (
     <AgentPage
-      initial={status}
+      status={status}
       // Production runs in the Docker image; development next to `npm run agent:dev`.
       container={process.env.NODE_ENV === "production"}
       ephemeral={process.env.TASKPANEL_DATA_EPHEMERAL === "1"}
@@ -27,7 +30,7 @@ async function AgentData() {
 
 export default function AgentRoute() {
   return (
-    <Suspense fallback={<div className="mx-auto h-64 w-full max-w-3xl animate-pulse px-4 py-6" />}>
+    <Suspense fallback={<div className="mx-auto h-64 w-full max-w-5xl animate-pulse px-4 py-6" />}>
       <AgentData />
     </Suspense>
   );

@@ -1,6 +1,7 @@
 // Client-safe types and constants shared by the server and the browser.
 
 import type { JSONContent } from "@tiptap/core";
+import type { AgentMethod } from "./agent/connection-shape";
 import type { Role } from "./permissions";
 import type { RoutineSchedule } from "./routine-schedule";
 
@@ -146,7 +147,11 @@ export type AgentRun = {
   /** What started it: the run panel, the agent tag, a comment continuing the conversation, a routine, or an approved request. */
   trigger: "manual" | "tag" | "comment" | "routine" | "request";
   agentId: string | null;
+  /** The model asked for; null for the connection's own. */
   model: string | null;
+  /** What it ran on, once started. */
+  method: AgentMethod | null;
+  usedModel: string | null;
   thinking: string | null;
   timeoutSeconds: number;
   tokenLimit: number;

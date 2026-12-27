@@ -35,8 +35,10 @@ const routes = readdirSync(API, { recursive: true, encoding: "utf8" })
 
 /** "admin": 403 for an employee. "everyone": anyone signed in. "public": no session needed. */
 const ACCESS: Record<string, "admin" | "everyone" | "public"> = {
-  "agent/claude": "admin",
-  "agent/claude/check": "admin",
+  "agent/connection": "admin",
+  "agent/connection/activate": "admin",
+  "agent/connection/check": "admin",
+  "agent/connection/models": "admin",
   "agent/control-ui": "admin",
   "agent/control-ui/session": "admin",
   "agent/options": "admin",
@@ -56,9 +58,9 @@ async function handlers(route: string): Promise<[string, Handler][]> {
     .map((method) => [method, routeModule[method] as Handler]);
 }
 
-function call(handler: Handler, method: string, route: string) {
-  const headers = { host: "panel.test", origin: "http://panel.test", "content-type": "application/json" };
-  const request = new Request(`http://panel.test/api/${route}`, { method, headers, body: method === "GET" ? undefined : "{}" });
+function call(handler: Handler, method: string, route: string, { origin = "http://panel.test", body = "{}" } = {}) {
+  const headers = { host: "panel.test", origin, "content-type": "application/json" };
+  const request = new Request(`http://panel.test/api/${route}`, { method, headers, body: method === "GET" ? undefined : body });
   return handler(request, { params: Promise.resolve({ id: "1" }) });
 }
 
@@ -91,6 +93,36 @@ it("hands the Gateway's token to the admin only", async () => {
   const [[method, handler]] = await handlers("agent/control-ui");
   const response = await call(handler, method, "agent/control-ui");
   expect(response.headers.get("location")).toBe("http://127.0.0.1:9/#token=gateway-token");
+});
+
+describe.each(routes.filter((route) => route.startsWith("agent/connection")))("setting the agent up: /api/%s", (route) => {
+  beforeEach(() => {
+    state.user = admin;
+  });
+
+  it("refuses what another site sends", async () => {
+    for (const [method, handler] of await handlers(route)) {
+      const response = await call(handler, method, route, { origin: "http://evil.test" });
+      expect(response.status, method).toBe(403);
+    }
+  });
+
+  it("refuses a request that makes no sense", async () => {
+    for (const [method, handler] of await handlers(route)) {
+      for (const body of ["{}", "not json", '{"method":"magic","provider":5}']) {
+        expect((await call(handler, method, route, { body })).status, `${method} ${body}`).toBe(400);
+      }
+    }
+  });
+});
+
+it("says when a server's address isn't one, and sends nothing anywhere", async () => {
+  state.user = admin;
+  const [[method, handler]] = await handlers("agent/connection");
+  const body = JSON.stringify({ method: "api_key", provider: "ollama", model: "qwen3:8b", baseUrl: "ftp://10.0.0.5" });
+  const response = await call(handler, method, "agent/connection", { body });
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ ok: false, problem: "address", detail: null });
 });
 
 describe.each(Object.entries(ACCESS))("/api/%s", (route, access) => {

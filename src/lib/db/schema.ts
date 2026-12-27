@@ -81,7 +81,11 @@ export const agentRuns = pgTable("agent_runs", {
   status: text("status").notNull(),
   trigger: text("trigger").notNull(),
   agentId: text("agent_id"),
+  /** The model asked for; null for the connection's own. */
   model: text("model"),
+  /** What it ran on, once started: the method, and OpenClaw's model ref. */
+  method: text("method"),
+  usedModel: text("used_model"),
   thinking: text("thinking"),
   timeoutSeconds: integer("timeout_seconds").notNull(),
   tokenLimit: integer("token_limit").notNull(),

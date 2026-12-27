@@ -17,6 +17,7 @@ import {
   type RunStatus,
   type Status,
 } from "../types";
+import type { AgentMethod } from "./connection-shape";
 
 const { agentRuns, taskComments, tasks, users } = schema;
 
@@ -30,6 +31,8 @@ export function toRun(row: RunRow): AgentRun {
     trigger: row.trigger as AgentRun["trigger"],
     agentId: row.agentId,
     model: row.model,
+    method: row.method as AgentMethod | null,
+    usedModel: row.usedModel,
     thinking: row.thinking,
     timeoutSeconds: row.timeoutSeconds,
     tokenLimit: row.tokenLimit,
@@ -164,7 +167,9 @@ export async function runStatus(db: Db, runId: number): Promise<RunStatus | null
 export async function updateRun(
   db: Db,
   runId: number,
-  values: Partial<Pick<RunRow, "openclawRunId" | "tokensUsed" | "usageBaseline" | "sessionKey" | "continuesRunId">>,
+  values: Partial<
+    Pick<RunRow, "openclawRunId" | "tokensUsed" | "usageBaseline" | "sessionKey" | "continuesRunId" | "method" | "usedModel">
+  >,
 ): Promise<void> {
   await db.update(agentRuns).set(values).where(eq(agentRuns.id, runId));
 }

@@ -13,7 +13,6 @@ const tokenLimit = z.number().int().min(MIN_TOKEN_LIMIT).max(MAX_TOKEN_LIMIT);
 export const agentSettingsSchema = z.object({
   /** OpenClaw agent that works on tasks; null means the Gateway's default agent. */
   agentId: z.string().trim().min(1).max(100).nullable().catch(null),
-  model: z.string().trim().min(1).max(200).nullable().catch(null),
   thinking: z.string().trim().min(1).max(40).nullable().catch(null),
   timeoutSeconds: z.number().int().min(60).max(MAX_TIMEOUT_SECONDS).catch(30 * 60),
   /**
