@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => {
   process.env.PGLITE_DIR = "memory://";
   process.env.APP_TIMEZONE = "Europe/Istanbul";
-  return { user: null as { id: number; name: string; email: string; role: string } | null };
+  return { user: null as CurrentUser | null };
 });
 
 vi.mock("server-only", () => ({}));
@@ -23,11 +23,12 @@ import { BACKUP_FORMAT, backupFileName, parseBackup } from "@/lib/backup-shape";
 import { getClock } from "@/lib/data";
 import { schema } from "@/lib/db";
 import { DOWNLOAD_SIZE_HEADER, announcedSize, fileNameFromDisposition, readWithProgress } from "@/lib/download";
-import { resetDb } from "./helpers";
+import type { CurrentUser } from "@/lib/session";
+import { addPerson, resetDb } from "./helpers";
 
 beforeEach(async () => {
   const db = await resetDb();
-  state.user = { id: 1, name: "Aziz", email: "a@example.com", role: "admin" };
+  state.user = await addPerson(db, "Aziz", "admin");
   // Non-ASCII text, so the announced size has to count bytes, not characters.
   await db.insert(schema.tags).values({ name: "işler ğüşöç", color: "#2563eb" });
 });

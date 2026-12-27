@@ -12,6 +12,7 @@ import { continuesAfterRun, continuesSession, followUpInput, runTokens, type Ses
 import { buildFollowUpPrompt, buildRunPrompt, parseRunReport } from "./prompt";
 import { errorText, turnReply } from "./reply";
 import {
+  adminCommentsSince,
   claimNextRun,
   enqueueRun,
   finalizeRun,
@@ -22,7 +23,6 @@ import {
   runStatus,
   runningRuns,
   updateRun,
-  userCommentsSince,
   type RunRow,
 } from "./runs";
 import { getAgentSettings } from "./settings";
@@ -173,17 +173,17 @@ export class AgentWorker {
     this.work.add(done);
   }
 
-  /** The user commented while the run worked: carry the conversation on with them. */
+  /** An admin commented while the run worked: carry the conversation on with them. */
   private async continueAfter(db: Db, runId: number) {
     const run = await runById(db, runId);
     if (!run?.startedAt || run.status === "queued" || run.status === "running") return;
     const task = await loadTask(db, run.taskId);
     if (!task) return;
-    const comments = await userCommentsSince(db, run.taskId, new Date(run.startedAt));
+    const comments = await adminCommentsSince(db, run.taskId, new Date(run.startedAt));
     const goOn = continuesAfterRun({
       runStatus: run.status as RunStatus,
       taskStatus: task.status,
-      userCommentsSinceStart: comments,
+      adminCommentsSinceStart: comments,
     });
     if (!goOn) return;
     await enqueueRun(db, run.taskId, followUpInput({ ...run, limitMode: run.limitMode as LimitMode }), "comment", run);

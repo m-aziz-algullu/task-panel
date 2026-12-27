@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
 import { formatDateTime } from "@/lib/dates";
+import type { Role } from "@/lib/permissions";
 import {
   deleteSubscription,
   existingSubscription,
@@ -25,10 +26,13 @@ const SUPPORT_MESSAGES: Record<Exclude<PushSupport, "ok">, MessageKey> = {
 };
 
 export function NotificationsPanel({
+  role,
   devices,
   publicKey,
   timeZone,
 }: {
+  /** Admins and employees are notified about different things. */
+  role: Role;
   devices: PushDevice[];
   /** Null when the server's VAPID settings are wrong. */
   publicKey: string | null;
@@ -172,7 +176,7 @@ export function NotificationsPanel({
         <h2 id="push-title" className="text-sm font-semibold">
           {t("push.title")}
         </h2>
-        <p className="text-sm text-muted">{t("push.hint")}</p>
+        <p className="text-sm text-muted">{t(role === "admin" ? "push.hint" : "push.hintEmployee")}</p>
       </div>
 
       {status}

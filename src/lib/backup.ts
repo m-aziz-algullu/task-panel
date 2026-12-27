@@ -17,9 +17,10 @@ import { appTimeZone } from "./data";
 import { schema, type Db } from "./db";
 import { normalizeDocument, plainTextToDocument } from "./rich-text/document";
 import { nextRunAt, parseSchedule } from "./routine-schedule";
+import { lockBoard } from "./task-status";
 import { ACTIVE_RUN_STATUSES } from "./types";
 
-const { tags, tasks, taskTags, taskComments, routines, agentRuns } = schema;
+const { tags, tasks, taskTags, taskComments, taskRequests, routines, agentRuns, users } = schema;
 
 /** Rows per INSERT, well under PostgreSQL's 65,535 bind parameters. */
 const CHUNK = 500;
@@ -41,25 +42,33 @@ function chunks<T>(rows: T[]): T[][] {
   return out;
 }
 
-/** Everything the user made, read in one snapshot so the parts agree with each other. */
+/** Everything on the board, read in one snapshot so the parts agree with each other. */
 export async function exportBackup(db: Db): Promise<Backup> {
   return db.transaction(
     async (tx) => {
-      const [tagRows, taskRows, links, commentRows, routineRows, settings] = await Promise.all([
+      const [tagRows, taskRows, links, commentRows, routineRows, people, settings] = await Promise.all([
         tx.select().from(tags).orderBy(asc(tags.id)),
         tx.select().from(tasks).orderBy(asc(tasks.id)),
         tx.select().from(taskTags).orderBy(asc(taskTags.taskId), asc(taskTags.tagId)),
         tx.select().from(taskComments).orderBy(asc(taskComments.createdAt), asc(taskComments.id)),
         tx.select().from(routines).orderBy(asc(routines.id)),
+        tx.select({ id: users.id, username: users.username }).from(users),
         getAgentSettings(tx),
       ]);
+      const usernames = new Map(people.map((person) => [person.id, person.username]));
+      const usernameOf = (id: number | null) => (id === null ? null : (usernames.get(id) ?? null));
       const tagIds = new Map<number, number[]>();
       for (const link of links) tagIds.set(link.taskId, [...(tagIds.get(link.taskId) ?? []), link.tagId]);
       const comments = new Map<number, BackupTask["comments"]>();
       for (const row of commentRows) {
         comments.set(row.taskId, [
           ...(comments.get(row.taskId) ?? []),
-          { author: row.author as BackupTask["comments"][number]["author"], body: row.body, createdAt: iso(row.createdAt) },
+          {
+            author: row.author as BackupTask["comments"][number]["author"],
+            username: usernameOf(row.userId),
+            body: row.body,
+            createdAt: iso(row.createdAt),
+          },
         ]);
       }
 
@@ -83,6 +92,7 @@ export async function exportBackup(db: Db): Promise<Backup> {
               createdAt: iso(row.createdAt),
               updatedAt: iso(row.updatedAt),
               completedAt: row.completedAt ? iso(row.completedAt) : null,
+              assignee: usernameOf(row.assigneeId),
               tagIds: tagIds.get(row.id) ?? [],
               comments: comments.get(row.id) ?? [],
             }),
@@ -110,9 +120,10 @@ export async function exportBackup(db: Db): Promise<Backup> {
 /**
  * Replaces the board with the backup's contents, all or nothing. Rows keep their
  * ids, so links between them (and the agent's auto tag) survive; sequences move
- * past the restored ids. Refuses while an agent run is queued or running, since
- * the worker would lose the task under it. Restored tasks don't start agent runs,
- * and routines resume at their next future occurrence.
+ * past the restored ids. Tasks and comments go back to the people with the same
+ * usernames here; anyone without an account is left out. Refuses while an agent run
+ * is queued or running, since the worker would lose the task under it. Restored
+ * tasks don't start agent runs, and routines resume at their next future occurrence.
  */
 export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSummary> {
   const { data } = backup;
@@ -125,8 +136,9 @@ export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSumma
     // Taken up front and all at once: the routine scheduler and the agent worker
     // finish what they're doing first, and nothing new starts until this commits.
     // EXCLUSIVE still lets other requests read the board meanwhile.
+    await lockBoard(tx);
     await tx.execute(
-      sql`LOCK TABLE ${tags}, ${tasks}, ${taskTags}, ${taskComments}, ${routines}, ${agentRuns} IN EXCLUSIVE MODE`,
+      sql`LOCK TABLE ${tags}, ${tasks}, ${taskTags}, ${taskComments}, ${routines}, ${agentRuns}, ${taskRequests} IN EXCLUSIVE MODE`,
     );
     const [busy] = await tx
       .select({ id: agentRuns.id })
@@ -135,7 +147,14 @@ export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSumma
       .limit(1);
     if (busy) throw new BackupError("errors.backupAgentBusy");
 
-    // Cascades to task tags, comments and run history.
+    const people = new Map(
+      (await tx.select({ id: users.id, username: users.username, active: users.active }).from(users)).map((person) => [
+        person.username,
+        person,
+      ]),
+    );
+
+    // Cascades to task tags, comments, requests and run history.
     await tx.delete(tasks);
     await tx.delete(tags);
     await tx.delete(routines);
@@ -149,6 +168,7 @@ export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSumma
       await tx.insert(tasks).values(
         rows.map((task) => {
           const description = descriptions.get(task.id)!;
+          const assignee = people.get(task.assignee ?? "");
           return {
             id: task.id,
             title: task.title.trim(),
@@ -163,6 +183,8 @@ export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSumma
             updatedAt: new Date(task.updatedAt),
             // Only done tasks carry a completion time, whatever the file says.
             completedAt: task.status === "done" ? new Date(task.completedAt ?? task.updatedAt) : null,
+            // A closed account keeps what it finished, but nobody waits for it to do more.
+            assigneeId: assignee && (assignee.active || task.status === "done") ? assignee.id : null,
           };
         }),
       );
@@ -173,6 +195,7 @@ export async function restoreBackup(db: Db, backup: Backup): Promise<BackupSumma
       task.comments.map((comment) => ({
         taskId: task.id,
         author: comment.author,
+        userId: comment.author === "user" ? (people.get(comment.username ?? "")?.id ?? null) : null,
         body: comment.body,
         createdAt: new Date(comment.createdAt),
       })),

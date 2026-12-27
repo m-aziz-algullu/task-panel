@@ -3,7 +3,14 @@ import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } 
 // Password hashing and session tokens. No framework or database code here, so
 // tests can run it directly.
 
-export { MIN_PASSWORD_LENGTH, SESSION_COOKIE, SESSION_TTL_MS } from "./auth-constants";
+export {
+  MAX_USERNAME_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  MIN_USERNAME_LENGTH,
+  SESSION_COOKIE,
+  SESSION_TTL_MS,
+  USERNAME_PATTERN,
+} from "./auth-constants";
 
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 const KEY_LENGTH = 64;
@@ -29,7 +36,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return key.length === expected.length && timingSafeEqual(key, expected);
 }
 
-/** A hash to verify against when the e-mail is unknown, so both cases take as long. */
+/** A hash to verify against when the username is unknown, so both cases take as long. */
 let dummyHash: Promise<string> | undefined;
 export function timingDummyHash(): Promise<string> {
   dummyHash ??= hashPassword(randomBytes(16).toString("hex"));
@@ -45,6 +52,7 @@ export function sessionIdFromToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
+/** What people type to sign in is compared without surrounding spaces or case. */
+export function normalizeUsername(username: string): string {
+  return username.trim().toLowerCase();
 }

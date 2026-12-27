@@ -5,12 +5,13 @@ import { useMemo, useState } from "react";
 import { useI18n } from "@/i18n/client";
 import type { Translate } from "@/i18n/translate";
 import { addDays, daysBetweenDesc, formatLongDay } from "@/lib/dates";
+import { EMPTY_FILTERS, matchesFilters, type Filters } from "@/lib/task-filters";
 import type { Clock, Tag, Task } from "@/lib/types";
 import { DateRangePicker } from "./date-range-picker";
-import { EMPTY_FILTERS, FilterBar, matchesFilters, type Filters } from "./filters";
+import { FilterBar } from "./filters";
 import { CARD_WIDTH } from "./card-size";
 import { TaskCard } from "./task-card";
-import { TaskDialog } from "./task-dialog";
+import { OpenTask } from "./open-task";
 import { useDayRollover } from "./use-day-rollover";
 
 function dayBadge(day: string, today: string, t: Translate): string | null {
@@ -188,7 +189,7 @@ export function CompletedView({
       })}
 
       {openTask && (
-        <TaskDialog
+        <OpenTask
           key={openTask.id}
           task={openTask}
           tags={tags}

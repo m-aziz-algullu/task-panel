@@ -76,9 +76,13 @@ async function storedKeys(db: Db): Promise<{ publicKey: string; privateKey: stri
   return { publicKey: generated.publicKey, privateKey: generated.privateKey };
 }
 
+/** The contact push services see when neither VAPID_SUBJECT nor an old account's email gives one. */
+const PROJECT_URL = "https://github.com/m-aziz-algullu/task-panel";
+
 /**
  * VAPID's "subject": how a push service can reach whoever runs this server.
- * VAPID_SUBJECT if set (mailto: or https:), else the admin account's email.
+ * VAPID_SUBJECT if set (mailto: or https:), else the email of an admin account from
+ * before usernames, else the project's page (Apple refuses made-up addresses).
  */
 async function vapidSubject(db: Db, env: Env): Promise<string> {
   const configured = env.VAPID_SUBJECT?.trim();
@@ -89,7 +93,7 @@ async function vapidSubject(db: Db, env: Env): Promise<string> {
     return configured;
   }
   const [admin] = await db.select({ email: users.email }).from(users).orderBy(asc(users.id)).limit(1);
-  return `mailto:${admin?.email ?? "admin@task-panel.invalid"}`;
+  return admin?.email ? `mailto:${admin.email}` : PROJECT_URL;
 }
 
 /** The server's VAPID keys and subject. Throws VapidConfigError when the env is set wrong. */

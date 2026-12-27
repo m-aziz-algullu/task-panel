@@ -1,29 +1,42 @@
-import { LogOut } from "lucide-react";
 import { Suspense } from "react";
+import { LiveSync } from "@/components/live-sync";
 import { LocaleSwitcher } from "@/components/locale-switcher";
+import { LogoutButton } from "@/components/logout-button";
 import { NavLinks } from "@/components/nav-links";
 import { PushSync } from "@/components/push-sync";
+import { RoleBadge } from "@/components/role-badge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { getI18n } from "@/i18n/server";
+import { getDb } from "@/lib/db";
+import { panelVersion } from "@/lib/live";
+import { isAdmin } from "@/lib/permissions";
+import { pendingRequestCount } from "@/lib/requests";
 import { getCurrentUser } from "@/lib/session";
-import { logout } from "../(auth)/actions";
+
+/** The links this account can use, with the number of requests an admin still has to answer. */
+async function Navigation() {
+  const user = await getCurrentUser();
+  if (!user || !isAdmin(user)) return <NavLinks />;
+  await panelVersion();
+  return <NavLinks admin waiting={await pendingRequestCount(await getDb())} />;
+}
 
 async function UserMenu() {
   const user = await getCurrentUser();
   if (!user) return null;
-  const { t } = await getI18n();
   return (
     <>
-      <span className="hidden max-w-48 truncate px-2 text-sm text-muted sm:inline" title={user.email}>
-        {user.name}
+      <span className="hidden items-center gap-2 px-2 text-sm sm:flex" title={user.username}>
+        <span className="max-w-32 truncate text-muted">{user.name}</span>
+        <RoleBadge role={user.role} />
       </span>
-      <form action={logout}>
-        <button type="submit" className="icon-btn" title={t("nav.logout")} aria-label={t("nav.logout")}>
-          <LogOut className="size-4" />
-        </button>
-      </form>
+      <LogoutButton />
     </>
   );
+}
+
+async function Live() {
+  return (await getCurrentUser()) && <LiveSync version={await panelVersion()} />;
 }
 
 export default async function PanelLayout({ children }: { children: React.ReactNode }) {
@@ -31,14 +44,16 @@ export default async function PanelLayout({ children }: { children: React.ReactN
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-border bg-surface/90 backdrop-blur">
-        <div className="flex h-14 items-center gap-4 px-4">
-          <span className="flex items-center gap-2 font-semibold">
+        <div className="flex h-14 items-center gap-2 px-2 sm:gap-4 sm:px-4">
+          <span className="hidden items-center gap-2 font-semibold sm:flex">
             <span className="inline-flex size-7 items-center justify-center rounded-md bg-accent text-xs font-bold text-accent-fg">
               TP
             </span>
-            <span className="hidden sm:inline">{t("meta.appName")}</span>
+            <span className="hidden whitespace-nowrap xl:inline">{t("meta.appName")}</span>
           </span>
-          <NavLinks />
+          <Suspense fallback={<NavLinks />}>
+            <Navigation />
+          </Suspense>
           <div className="ml-auto flex items-center gap-1">
             <LocaleSwitcher />
             <ThemeToggle />
@@ -50,6 +65,9 @@ export default async function PanelLayout({ children }: { children: React.ReactN
       </header>
       <main className="flex min-h-0 flex-1 flex-col">{children}</main>
       <PushSync />
+      <Suspense fallback={null}>
+        <Live />
+      </Suspense>
     </>
   );
 }

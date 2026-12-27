@@ -1,9 +1,18 @@
 import "server-only";
 
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { generateRequestDetails } from "web-push";
 import { schema, type Db } from "../db";
-import { runEndMessage, type PushMessage, type RunEnd } from "./notification";
+import type { RequestKind } from "../types";
+import {
+  assignedMessage,
+  decisionMessage,
+  requestMessage,
+  runEndMessage,
+  type NotifiedTask,
+  type PushMessage,
+  type RunEnd,
+} from "./notification";
 import {
   MAX_PUSH_ATTEMPTS,
   PUSH_TTL_SECONDS,
@@ -14,7 +23,7 @@ import {
 } from "./shape";
 import { getVapidKeys, type VapidKeys } from "./vapid";
 
-const { pushSubscriptions, pushDeliveries, tasks } = schema;
+const { pushSubscriptions, pushDeliveries, tasks, users } = schema;
 
 type SubscriptionRow = typeof pushSubscriptions.$inferSelect;
 type DeliveryRow = typeof pushDeliveries.$inferSelect;
@@ -32,20 +41,26 @@ function rowsOf<T>(result: unknown): T[] {
 
 const secondsFromNow = (seconds: number) => sql`now() + make_interval(secs => ${seconds})`;
 
+/** Whose browsers get a notification: the ones these people turned it on for, or just one of them. */
+type Audience = { userIds: number[] } | { subscriptionId: number };
+
 /**
- * Puts a notification in the outbox, once per subscribed browser (in that
+ * Puts a notification in the outbox, once per browser of its audience (in that
  * browser's language). Call it inside the transaction that records what it's
  * about: it is then sent exactly when that commits. Returns the delivery ids.
  */
 export async function queuePush(
   db: Db,
   message: (locale: string) => PushMessage | null,
-  only?: { subscriptionId: number },
+  to: Audience,
 ): Promise<number[]> {
+  if ("userIds" in to && to.userIds.length === 0) return [];
   const subscriptions = await db
     .select({ id: pushSubscriptions.id, locale: pushSubscriptions.locale })
     .from(pushSubscriptions)
-    .where(only ? eq(pushSubscriptions.id, only.subscriptionId) : undefined);
+    .where(
+      "userIds" in to ? inArray(pushSubscriptions.userId, to.userIds) : eq(pushSubscriptions.id, to.subscriptionId),
+    );
   const rows = subscriptions.flatMap((subscription) => {
     const built = message(subscription.locale);
     return built
@@ -64,25 +79,71 @@ export async function queuePush(
   return inserted.map((row) => row.id);
 }
 
+async function adminIds(db: Db): Promise<number[]> {
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, "admin"), eq(users.active, true)));
+  return rows.map((row) => row.id);
+}
+
 /**
- * Queues "the agent finished / needs you" for a run that just ended. Runs in
- * finalizeRun's transaction, in a savepoint: a problem here is logged and never
- * stops the run from ending.
+ * Queues a notification about a task from the transaction that changes it, in a
+ * savepoint: a problem here is logged and never undoes what it reports.
  */
-export async function queueRunEndPush(
+async function queueTaskPush(
   db: Db,
-  end: Omit<RunEnd, "task"> & { taskId: number },
+  taskId: number,
+  message: (task: NotifiedTask, locale: string) => PushMessage | null,
+  recipients: (tx: Db, task: { assigneeId: number | null }) => Promise<number[]> | number[],
 ): Promise<number[]> {
   try {
     return await db.transaction(async (tx) => {
-      const [task] = await tx.select({ id: tasks.id, title: tasks.title }).from(tasks).where(eq(tasks.id, end.taskId));
+      const [task] = await tx
+        .select({ id: tasks.id, title: tasks.title, assigneeId: tasks.assigneeId })
+        .from(tasks)
+        .where(eq(tasks.id, taskId));
       if (!task) return [];
-      return queuePush(tx, (locale) => runEndMessage({ status: end.status, task, comment: end.comment }, locale));
+      const userIds = [...new Set(await recipients(tx, task))];
+      return queuePush(tx, (locale) => message(task, locale), { userIds });
     });
   } catch (error) {
-    console.error(`[push] Could not queue the notification for task ${end.taskId}:`, error);
+    console.error(`[push] Could not queue the notification for task ${taskId}:`, error);
     return [];
   }
+}
+
+/** "The agent finished / needs you" for a run that just ended: to the admins and whoever carries the task out. */
+export function queueRunEndPush(db: Db, end: Omit<RunEnd, "task"> & { taskId: number }): Promise<number[]> {
+  return queueTaskPush(
+    db,
+    end.taskId,
+    (task, locale) => runEndMessage({ status: end.status, task, comment: end.comment }, locale),
+    async (tx, task) => [...(await adminIds(tx)), ...(task.assigneeId === null ? [] : [task.assigneeId])],
+  );
+}
+
+/** Someone asks for a task: to the admins, who decide. */
+export function queueRequestPush(
+  db: Db,
+  request: { taskId: number; kind: RequestKind; requester: string },
+): Promise<number[]> {
+  return queueTaskPush(db, request.taskId, (task, locale) => requestMessage({ ...request, task }, locale), adminIds);
+}
+
+/** An admin's answer: to the person who asked. */
+export function queueDecisionPush(
+  db: Db,
+  decision: { taskId: number; kind: RequestKind; approved: boolean; userId: number },
+): Promise<number[]> {
+  return queueTaskPush(db, decision.taskId, (task, locale) => decisionMessage({ ...decision, task }, locale), () => [
+    decision.userId,
+  ]);
+}
+
+/** An admin gave someone a task they hadn't asked for: to that person. */
+export function queueAssignedPush(db: Db, assignment: { taskId: number; userId: number }): Promise<number[]> {
+  return queueTaskPush(db, assignment.taskId, assignedMessage, () => [assignment.userId]);
 }
 
 export type PushSender = (input: {

@@ -3,29 +3,10 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/client";
-import type { Tag, Task } from "@/lib/types";
+import { EMPTY_FILTERS, isFiltering, type Filters } from "@/lib/task-filters";
+import type { Tag } from "@/lib/types";
 import { TagPill } from "./tag-pill";
-
-export type Filters = { query: string; tagIds: number[] };
-
-export const EMPTY_FILTERS: Filters = { query: "", tagIds: [] };
-
-export function isFiltering(filters: Filters): boolean {
-  return filters.query.trim() !== "" || filters.tagIds.length > 0;
-}
-
-/**
- * Text matches title, description or #id; tags match when the task has any selected tag.
- * `intlLocale` drives case folding (Turkish İ/ı lowercase differently).
- */
-export function matchesFilters(task: Task, filters: Filters, intlLocale: string): boolean {
-  const query = filters.query.trim().toLocaleLowerCase(intlLocale);
-  if (query) {
-    const haystack = `${task.title}\n${task.description}\n#${task.id}`.toLocaleLowerCase(intlLocale);
-    if (!haystack.includes(query)) return false;
-  }
-  return filters.tagIds.length === 0 || task.tagIds.some((id) => filters.tagIds.includes(id));
-}
+import { useTeam } from "./team-context";
 
 /** True when a keyboard shortcut should not fire because the user is typing or a dialog is open. */
 export function shortcutBlocked(event: KeyboardEvent): boolean {
@@ -33,6 +14,36 @@ export function shortcutBlocked(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey || event.altKey) return true;
   if (target?.closest("input, textarea, select, [contenteditable=true]")) return true;
   return Boolean(document.querySelector("dialog[open]"));
+}
+
+/** Shows one person's tasks, or the ones nobody has taken on yet; pointless while there's only the admin. */
+function PersonFilter({ value, onChange }: { value: Filters["person"]; onChange: (person: Filters["person"]) => void }) {
+  const { t } = useI18n();
+  const { user, people } = useTeam();
+  if (people.length < 2) return null;
+  return (
+    <select
+      className={`input w-auto max-w-40 py-1.5 sm:max-w-44 ${value === null ? "text-muted" : "border-accent"}`}
+      aria-label={t("filters.byPerson")}
+      title={t("filters.byPerson")}
+      value={value ?? ""}
+      onChange={(event) => {
+        const picked = event.target.value;
+        onChange(picked === "" ? null : picked === "nobody" ? "nobody" : Number(picked));
+      }}
+    >
+      <option value="">{t("filters.everyone")}</option>
+      <option value="nobody">{t("filters.nobody")}</option>
+      <option value={user.id}>{t("team.you")}</option>
+      {people
+        .filter((person) => person.id !== user.id)
+        .map((person) => (
+          <option key={person.id} value={person.id}>
+            {person.name}
+          </option>
+        ))}
+    </select>
+  );
 }
 
 export function FilterBar({
@@ -66,8 +77,8 @@ export function FilterBar({
     });
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <div className="relative w-full sm:w-64">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+      <div className="relative min-w-40 flex-1 sm:w-64 sm:flex-none">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
         <input
           ref={searchRef}
@@ -90,6 +101,7 @@ export function FilterBar({
           </kbd>
         )}
       </div>
+      <PersonFilter value={filters.person} onChange={(person) => onChange({ ...filters, person })} />
       {tags.map((tag) => {
         const active = filters.tagIds.includes(tag.id);
         return (

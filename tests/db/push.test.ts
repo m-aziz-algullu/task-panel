@@ -10,7 +10,7 @@ const state = vi.hoisted(() => {
   delete process.env.VAPID_PUBLIC_KEY;
   delete process.env.VAPID_PRIVATE_KEY;
   delete process.env.VAPID_SUBJECT;
-  return { user: null as { id: number; name: string; email: string; role: string } | null };
+  return { user: null as CurrentUser | null };
 });
 
 vi.mock("server-only", () => ({}));
@@ -33,8 +33,9 @@ import { testMessage } from "@/lib/push/notification";
 import { MAX_PUSH_ATTEMPTS, type PushPayload } from "@/lib/push/shape";
 import { listPushDevices, removeSubscription, saveSubscription } from "@/lib/push/subscriptions";
 import { VapidConfigError, getVapidKeys, vapidKeysFromEnv } from "@/lib/push/vapid";
+import type { CurrentUser } from "@/lib/session";
 import { browserKeys, decryptPush, startPushService, verifyVapid, type Reply } from "../push-service";
-import { resetDb, rowsOf } from "./helpers";
+import { addPerson, resetDb, rowsOf } from "./helpers";
 
 const { tasks, users, pushSubscriptions, pushDeliveries, appSettings } = schema;
 
@@ -64,12 +65,8 @@ beforeEach(async () => {
   db = await resetDb();
   reply = () => ({ status: 201 });
   service.received.length = 0;
-  const [user] = await db
-    .insert(users)
-    .values({ name: "Aziz", email: "aziz@example.com", passwordHash: "x" })
-    .returning({ id: users.id });
-  userId = user.id;
-  state.user = { id: userId, name: "Aziz", email: "aziz@example.com", role: "admin" };
+  state.user = await addPerson(db, "Aziz", "admin");
+  userId = state.user.id;
 });
 
 async function task(title = "Write the report"): Promise<number> {
@@ -124,9 +121,14 @@ describe("VAPID keys", () => {
     const second = await getVapidKeys(db);
     expect(second).toEqual(first);
     expect(Buffer.from(first.publicKey, "base64url")).toHaveLength(65);
-    expect(first.subject).toBe("mailto:aziz@example.com");
+    expect(first.subject).toBe("https://github.com/m-aziz-algullu/task-panel");
     const stored = await db.select().from(appSettings).where(eq(appSettings.key, "push.vapid"));
     expect(stored).toHaveLength(1);
+  });
+
+  it("gives the admin's address as the contact when an older account has one", async () => {
+    await db.update(users).set({ email: "aziz@example.com" }).where(eq(users.id, userId));
+    expect((await getVapidKeys(db)).subject).toBe("mailto:aziz@example.com");
   });
 
   it("is the same pair when two requests ask at once", async () => {
@@ -257,7 +259,7 @@ describe("delivering", () => {
     const vapid = await getVapidKeys(db);
     const claims = verifyVapid(received.headers.authorization, vapid.publicKey);
     expect(claims.aud).toBe(service.origin);
-    expect(claims.sub).toBe("mailto:aziz@example.com");
+    expect(claims.sub).toBe(vapid.subject);
     expect(claims.exp * 1000).toBeGreaterThan(Date.now());
 
     const payload = JSON.parse(decryptPush(received.body, phone.browser)) as PushPayload;
@@ -276,7 +278,7 @@ describe("delivering", () => {
     const gone = await subscribe("gone");
     const kept = await subscribe("kept");
     reply = (path) => (path.endsWith("/gone") ? { status: 410, body: "unsubscribed" } : { status: 201 });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     // A second notification for the gone device goes with it.
     await queuePush(db, testMessage, { subscriptionId: gone.id });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -292,7 +294,7 @@ describe("delivering", () => {
   it("retries a throttled delivery no sooner than Retry-After, then delivers it", async () => {
     const phone = await subscribe("phone");
     reply = () => ({ status: 429, headers: { "Retry-After": "600" }, body: "slow down" });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
 
     expect((await deliverDuePush(db))[0]).toMatchObject({ result: "retry", error: "HTTP 429: slow down" });
     const [waiting] = await deliveries();
@@ -302,7 +304,7 @@ describe("delivering", () => {
     expect(wait).toBeGreaterThan(590_000);
     expect(wait).toBeLessThanOrEqual(600_000);
     expect(await subscriptionRow(phone.id)).toMatchObject({ lastError: "HTTP 429: slow down" });
-    expect((await listPushDevices(db))[0].pending).toBe(1);
+    expect((await listPushDevices(db, userId))[0].pending).toBe(1);
 
     // Not due yet: nothing is sent.
     expect(await deliverDuePush(db)).toEqual([]);
@@ -318,7 +320,7 @@ describe("delivering", () => {
   it("gives up after the last attempt", async () => {
     await subscribe("phone");
     reply = () => ({ status: 503 });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const outcomes: string[] = [];
     for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
@@ -334,12 +336,12 @@ describe("delivering", () => {
   it("drops a refused notification but keeps the device, with the reason", async () => {
     const phone = await subscribe("phone");
     reply = () => ({ status: 403, body: "BadJwtToken" });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect((await deliverDuePush(db))[0].result).toBe("rejected");
     warn.mockRestore();
     expect(await deliveries()).toEqual([]);
-    expect((await listPushDevices(db))[0]).toMatchObject({ id: phone.id, lastError: "HTTP 403: BadJwtToken", pending: 0 });
+    expect((await listPushDevices(db, userId))[0]).toMatchObject({ id: phone.id, lastError: "HTTP 403: BadJwtToken", pending: 0 });
   });
 
   it("retries when the push service can't be reached", async () => {
@@ -351,7 +353,7 @@ describe("delivering", () => {
       subscription: { endpoint: "http://127.0.0.1:9/push/offline", keys: browser.keys },
       vapidPublicKey: publicKey,
     });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     const [result] = await deliverDuePush(db);
     expect(result.result).toBe("retry");
     expect(result.error).toMatch(/^Network error/);
@@ -359,7 +361,7 @@ describe("delivering", () => {
 
   it("drops a notification that is a day old instead of sending it", async () => {
     await subscribe("phone");
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     await db.execute(sql`UPDATE push_deliveries SET expires_at = now() - interval '1 minute'`);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect((await deliverDuePush(db))[0].result).toBe("expired");
@@ -371,7 +373,7 @@ describe("delivering", () => {
   it("drops a subscription made with an older server key without sending", async () => {
     const phone = await subscribe("phone");
     await db.update(pushSubscriptions).set({ vapidPublicKey: generateVAPIDKeys().publicKey });
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect((await deliverDuePush(db))[0].result).toBe("stale");
     warn.mockRestore();
@@ -381,7 +383,7 @@ describe("delivering", () => {
 
   it("sends each notification once even with two dispatchers at work", async () => {
     for (const name of ["a", "b", "c"]) await subscribe(name);
-    for (let i = 0; i < 10; i++) await queuePush(db, testMessage);
+    for (let i = 0; i < 10; i++) await queuePush(db, testMessage, { userIds: [userId] });
     let calls = 0;
     const slowSend: PushSender = async (input) => {
       calls++;
@@ -398,7 +400,7 @@ describe("delivering", () => {
 
   it("leaves a claimed delivery to its claimant until the lease runs out", async () => {
     await subscribe("phone");
-    await queuePush(db, testMessage);
+    await queuePush(db, testMessage, { userIds: [userId] });
     await db.execute(sql`UPDATE push_deliveries SET attempts = 1, next_attempt_at = now() + interval '5 minutes'`);
     expect(await deliverDuePush(db)).toEqual([]);
     const [row] = rowsOf<{ count: number }>(await db.execute(sql`SELECT count(*)::int AS count FROM push_deliveries`));
@@ -437,15 +439,15 @@ describe("subscriptions", () => {
   it("goes when its user is deleted", async () => {
     await subscribe("phone");
     await db.delete(users);
-    expect(await listPushDevices(db)).toEqual([]);
+    expect(await listPushDevices(db, userId)).toEqual([]);
   });
 
   it("removes by endpoint or id", async () => {
     const a = await subscribe("a");
     const b = await subscribe("b");
-    expect(await removeSubscription(db, { endpoint: a.endpoint })).toBe(true);
-    expect(await removeSubscription(db, { id: b.id })).toBe(true);
-    expect(await removeSubscription(db, { id: b.id })).toBe(false);
+    expect(await removeSubscription(db, userId, { endpoint: a.endpoint })).toBe(true);
+    expect(await removeSubscription(db, userId, { id: b.id })).toBe(true);
+    expect(await removeSubscription(db, userId, { id: b.id })).toBe(false);
   });
 });
 
@@ -470,7 +472,7 @@ describe("/api/push route handlers", () => {
       request("POST", "/api/push/subscription", { subscription, publicKey, locale: "tr" }, { "user-agent": "Mozilla/5.0 (Android 15) Chrome/140.0" }),
     );
     expect(response.status).toBe(200);
-    const [device] = await listPushDevices(db);
+    const [device] = await listPushDevices(db, userId);
     expect(device).toMatchObject({ endpoint: subscription.endpoint, label: "Chrome · Android" });
     expect(await subscriptionRow(device.id)).toMatchObject({ locale: "tr", userId, vapidPublicKey: publicKey });
   });
@@ -494,14 +496,14 @@ describe("/api/push route handlers", () => {
     state.user = null;
     expect((await subscriptionRoute.POST(request("POST", "/api/push/subscription", body))).status).toBe(401);
 
-    expect(await listPushDevices(db)).toEqual([]);
+    expect(await listPushDevices(db, userId)).toEqual([]);
   });
 
   it("turns a device off", async () => {
     const phone = await subscribe("phone");
     const response = await subscriptionRoute.DELETE(request("DELETE", "/api/push/subscription", { endpoint: phone.endpoint }));
     expect(await response.json()).toEqual({ ok: true, data: { removed: true } });
-    expect(await listPushDevices(db)).toEqual([]);
+    expect(await listPushDevices(db, userId)).toEqual([]);
   });
 
   it("sends a test notification right away and reports the outcome", async () => {

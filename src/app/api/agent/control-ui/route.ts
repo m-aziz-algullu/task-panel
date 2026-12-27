@@ -4,7 +4,7 @@ import en from "@/i18n/dictionaries/en";
 import tr from "@/i18n/dictionaries/tr";
 import { translate } from "@/i18n/translate";
 import { gatewayConnection, type GatewayConnection } from "@/lib/openclaw/connection";
-import { getCurrentUser } from "@/lib/session";
+import { refuseNonAdmin } from "@/lib/route-auth";
 
 function redirect(location: string): Response {
   return new Response(null, {
@@ -49,7 +49,8 @@ async function notReady(): Promise<Response> {
 // image the Control UI is on this site behind docker/control-ui-proxy.mjs; in
 // development it is the Gateway's own address on this machine.
 export async function GET() {
-  if (!(await getCurrentUser())) return redirect("/");
+  // Whoever holds the token runs the whole Gateway, so it is only ever the admin's.
+  if (await refuseNonAdmin()) return redirect("/");
   const gateway = gatewayConnection();
   if (!gateway) return new Response(null, { status: 404 });
   const proxied = process.env.TASKPANEL_CONTROL_UI_PATH;

@@ -11,7 +11,7 @@ import { pokeAgentWorker } from "./worker";
 const { tasks } = schema;
 
 /**
- * Called after the user comments on a task. If the agent has worked on it, the
+ * Called after an admin comments on a task. If the agent has worked on it, the
  * comment continues their conversation: a new turn in the same session with the
  * last run's settings. While a run is queued or running nothing happens yet;
  * the worker carries on once that run ends. Returns whether a turn was queued.

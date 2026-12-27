@@ -221,4 +221,54 @@ export const MIGRATIONS: { version: number; statements: string[] }[] = [
       `CREATE INDEX push_deliveries_subscription_idx ON push_deliveries (subscription_id)`,
     ],
   },
+  {
+    version: 14,
+    statements: [
+      // Several accounts: people sign in with a username, and everyone who signs up
+      // after the admin is an employee. Older accounts get theirs from their email.
+      `ALTER TABLE users ADD COLUMN username text`,
+      `UPDATE users SET username = left(
+        regexp_replace(regexp_replace(lower(split_part(email, '@', 1)), '[^a-z0-9._-]', '', 'g'), '^[._-]+', ''), 32)`,
+      `UPDATE users SET username = 'user' || id WHERE length(username) < 3`,
+      `UPDATE users SET username = left(username, 20) || '-' || id WHERE id IN (
+        SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY username ORDER BY id) AS n FROM users) AS numbered
+        WHERE n > 1
+      )`,
+      `ALTER TABLE users ALTER COLUMN username SET NOT NULL`,
+      `ALTER TABLE users ADD CONSTRAINT users_username_key UNIQUE (username)`,
+      `ALTER TABLE users ALTER COLUMN email DROP NOT NULL`,
+      `ALTER TABLE users ALTER COLUMN role DROP DEFAULT`,
+      `ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'employee'))`,
+      // A closed account can't sign in; its name stays on the work it did.
+      `ALTER TABLE users ADD COLUMN active boolean NOT NULL DEFAULT true`,
+    ],
+  },
+  {
+    version: 15,
+    statements: [
+      // Who carries a task out: an admin assigns it, or approves someone's request for it.
+      `ALTER TABLE tasks ADD COLUMN assignee_id integer REFERENCES users (id) ON DELETE SET NULL`,
+      `CREATE INDEX tasks_assignee_idx ON tasks (assignee_id)`,
+      // Which person wrote a 'user' comment; until now that could only be the one account.
+      `ALTER TABLE task_comments ADD COLUMN user_id integer REFERENCES users (id) ON DELETE SET NULL`,
+      `UPDATE task_comments SET user_id = (SELECT min(id) FROM users) WHERE author = 'user'`,
+      // Employees ask to take a task on (claim) or to have it handed to the agent; an admin decides.
+      `CREATE TABLE task_requests (
+        id serial PRIMARY KEY,
+        task_id integer NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        user_id integer NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('claim', 'agent')),
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        decided_at timestamptz,
+        decided_by integer REFERENCES users (id) ON DELETE SET NULL
+      )`,
+      // One open request of each kind per person and task.
+      `CREATE UNIQUE INDEX task_requests_pending_idx ON task_requests (task_id, user_id, kind) WHERE status = 'pending'`,
+      `CREATE INDEX task_requests_status_idx ON task_requests (status, created_at)`,
+      `CREATE INDEX task_requests_user_idx ON task_requests (user_id, created_at)`,
+      `ALTER TABLE agent_runs DROP CONSTRAINT agent_runs_trigger_check`,
+      `ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_trigger_check CHECK (trigger IN ('manual', 'tag', 'comment', 'routine', 'request'))`,
+    ],
+  },
 ];

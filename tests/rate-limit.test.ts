@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientIpFrom, exceeded, minutesUntil, signInLimits } from "@/lib/rate-limit-rules";
+import { clientIpFrom, exceeded, minutesUntil, signInLimits, signUpLimits } from "@/lib/rate-limit-rules";
 
 const headers = (values: Record<string, string>) => ({ get: (name: string) => values[name] ?? null });
 
@@ -18,7 +18,7 @@ describe("clientIpFrom", () => {
 });
 
 describe("exceeded", () => {
-  const limits = signInLimits("203.0.113.7", "me@example.com");
+  const limits = signInLimits("203.0.113.7", "aziz");
 
   it("allows up to max attempts per key", () => {
     expect(exceeded(limits, new Map([["ip:203.0.113.7", 10]]))).toEqual([]);
@@ -26,9 +26,14 @@ describe("exceeded", () => {
 
   it("blocks once an IP or an account goes over", () => {
     expect(exceeded(limits, new Map([["ip:203.0.113.7", 11]])).map((l) => l.key)).toEqual(["ip:203.0.113.7"]);
-    expect(exceeded(limits, new Map([["account:me@example.com", 51]])).map((l) => l.key)).toEqual([
-      "account:me@example.com",
-    ]);
+    expect(exceeded(limits, new Map([["account:aziz", 51]])).map((l) => l.key)).toEqual(["account:aziz"]);
+  });
+
+  it("counts sign-ups apart from sign-ins", () => {
+    const [signUp] = signUpLimits("203.0.113.7");
+    expect(limits.map((limit) => limit.key)).not.toContain(signUp.key);
+    expect(exceeded([signUp], new Map([[signUp.key, signUp.max]]))).toEqual([]);
+    expect(exceeded([signUp], new Map([[signUp.key, signUp.max + 1]]))).toEqual([signUp]);
   });
 });
 

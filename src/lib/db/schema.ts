@@ -27,6 +27,8 @@ export const tasks = pgTable("tasks", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
+  /** Who carries it out. */
+  assigneeId: integer("assignee_id").references(() => users.id, { onDelete: "set null" }),
 });
 
 export const taskTags = pgTable(
@@ -48,9 +50,27 @@ export const taskComments = pgTable("task_comments", {
     .notNull()
     .references(() => tasks.id, { onDelete: "cascade" }),
   author: text("author").notNull(),
+  /** The person behind a 'user' comment. */
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
   body: text("body").notNull(),
   runId: integer("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** An employee asking for a task: to take it on (claim), or to have it handed to the agent. */
+export const taskRequests = pgTable("task_requests", {
+  id: serial("id").primaryKey(),
+  taskId: integer("task_id")
+    .notNull()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decidedBy: integer("decided_by").references(() => users.id, { onDelete: "set null" }),
 });
 
 export const agentRuns = pgTable("agent_runs", {
@@ -97,9 +117,14 @@ export const routines = pgTable("routines", {
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  email: text("email").notNull().unique(),
+  /** What people sign in with; lowercase. */
+  username: text("username").notNull().unique(),
+  /** Only on accounts from before usernames; it still signs them in. */
+  email: text("email").unique(),
   passwordHash: text("password_hash").notNull(),
-  role: text("role").notNull().default("admin"),
+  role: text("role").notNull(),
+  /** False once an admin closed the account: it can't sign in, but its name stays on its work. */
+  active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

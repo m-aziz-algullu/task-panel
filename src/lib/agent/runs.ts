@@ -18,7 +18,7 @@ import {
   type Status,
 } from "../types";
 
-const { agentRuns, taskComments, tasks } = schema;
+const { agentRuns, taskComments, tasks, users } = schema;
 
 export type RunRow = typeof agentRuns.$inferSelect;
 
@@ -169,6 +169,11 @@ export async function updateRun(
   await db.update(agentRuns).set(values).where(eq(agentRuns.id, runId));
 }
 
+/** Locks the run's task first, the order every change to a task and its run keeps (see lockBoard). */
+async function lockTask(tx: Db, taskId: number): Promise<void> {
+  await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, taskId)).for("update");
+}
+
 /**
  * Records that the run's OpenClaw turn has started and moves the task to In
  * Progress, but only while the run is still running: the user may have stopped
@@ -181,6 +186,7 @@ export async function markRunStarted(
   openclawRunId: string,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
+    await lockTask(tx, run.taskId);
     // Locks the run row, so a stop (finalizeRun) waits for this transaction and
     // then sees the OpenClaw run id it has to abort.
     const marked = await tx
@@ -195,12 +201,23 @@ export async function markRunStarted(
   });
 }
 
-/** How many comments the user wrote on the task after `since`. */
-export async function userCommentsSince(db: Db, taskId: number, since: Date): Promise<number> {
+/**
+ * How many comments an admin wrote on the task after `since`. Only theirs carry the
+ * conversation with the agent on: an employee's comment waits for an approved request.
+ */
+export async function adminCommentsSince(db: Db, taskId: number, since: Date): Promise<number> {
   const [row] = await db
     .select({ value: count() })
     .from(taskComments)
-    .where(and(eq(taskComments.taskId, taskId), eq(taskComments.author, "user"), gt(taskComments.createdAt, since)));
+    .innerJoin(users, eq(users.id, taskComments.userId))
+    .where(
+      and(
+        eq(taskComments.taskId, taskId),
+        eq(taskComments.author, "user"),
+        eq(users.role, "admin"),
+        gt(taskComments.createdAt, since),
+      ),
+    );
   return row?.value ?? 0;
 }
 
@@ -227,6 +244,7 @@ export async function finalizeRun(
   },
 ): Promise<boolean> {
   const ended = await db.transaction(async (tx) => {
+    await lockTask(tx, run.taskId);
     const ended = await tx
       .update(agentRuns)
       .set({

@@ -1,10 +1,11 @@
 "use client";
 
-import { Bot, Check, CircleAlert, CircleDashed, Copy, ExternalLink, KeyRound, RefreshCw } from "lucide-react";
+import { Bot, Check, CircleAlert, CircleDashed, ExternalLink, KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
 import { needsVerification, type ClaudeAuth, type ClaudeStatus } from "@/lib/agent/claude-auth";
+import { CopyButton } from "./copy-button";
 
 const TERMS_URL = "https://code.claude.com/docs/en/legal-and-compliance";
 /** The model the agent runs on: Sonnet 5.5, through the Claude Code CLI. */
@@ -71,25 +72,10 @@ function WithWhen({ text, at }: { text: string; at: string }) {
 }
 
 function Command({ value }: { value: string }) {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-start gap-2 rounded-md border border-border bg-surface-2 px-3 py-2">
       <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap">{value}</code>
-      <button
-        type="button"
-        className="icon-btn size-6 shrink-0"
-        title={copied ? t("agentPage.copied") : t("agentPage.copy")}
-        aria-label={t("agentPage.copy")}
-        onClick={() => {
-          void navigator.clipboard?.writeText(value).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
-        }}
-      >
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </button>
+      <CopyButton value={value} />
     </div>
   );
 }

@@ -1,8 +1,7 @@
 "use client";
 
 import { Bot, CalendarClock, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { createRoutine, deleteRoutine, runRoutineNow, updateRoutine } from "@/app/actions";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey, Translate } from "@/i18n/translate";
@@ -32,26 +31,9 @@ export function describeSchedule(schedule: RoutineSchedule, t: Translate, intlLo
   }
 }
 
-/** Refreshes the board shortly after the next scheduled routine fires, so its task shows up. */
-function useRoutineRefresh(routines: Routine[]) {
-  const router = useRouter();
-  const next = routines.reduce<string | null>(
-    (soonest, routine) => (routine.nextRunAt && (!soonest || routine.nextRunAt < soonest) ? routine.nextRunAt : soonest),
-    null,
-  );
-  useEffect(() => {
-    if (!next) return;
-    // A few seconds' slack for the scheduler; setTimeout can't wait longer than ~24 days.
-    const delay = Math.min(Math.max(new Date(next).getTime() - Date.now(), 0) + 3_000, 2 ** 31 - 1);
-    const timer = setTimeout(() => router.refresh(), delay);
-    return () => clearTimeout(timer);
-  }, [next, router]);
-}
-
 /** Recurring chores, kept at the end of the board; not tasks, so nothing is dragged here. */
 export function RoutinesColumn({ routines, onOpen, onAdd }: { routines: Routine[]; onOpen: (routine: Routine) => void; onAdd: () => void }) {
   const { t, intlLocale } = useI18n();
-  useRoutineRefresh(routines);
 
   return (
     <section

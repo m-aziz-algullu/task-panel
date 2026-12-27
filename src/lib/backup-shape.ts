@@ -1,10 +1,11 @@
-// The backup file: everything the user made (tags, tasks with their tags and
+// The backup file: everything on the board (tags, tasks with their tags and
 // comments, routines, agent settings) as one JSON document. Pure, so the browser
 // can read a file before uploading it and tests can check the rules.
 //
-// Left out on purpose: the account and sessions (a restore must not lock the user
-// out or sign someone else in), the setup code, rate-limit rows, and agent run
-// history, whose OpenClaw sessions only exist on the Gateway that ran them.
+// Left out on purpose: accounts and sessions (a restore must not lock anyone out or
+// sign someone else in), requests, the setup code, rate-limit rows, and agent run
+// history, whose OpenClaw sessions only exist on the Gateway that ran them. People
+// appear by username, so a restore finds the same ones again if they have an account.
 
 import { z } from "zod";
 import { isHexColor } from "./colors";
@@ -14,8 +15,11 @@ import { COMMENT_AUTHORS, MAX_ROUTINE_BODY_LENGTH, STATUSES } from "./types";
 import type { MessageKey } from "@/i18n/translate";
 
 export const BACKUP_FORMAT = "task-panel-backup";
-/** Bump when the shape changes, and keep reading the older versions. */
-export const BACKUP_VERSION = 1;
+/**
+ * Bump when the shape changes, and keep reading the older versions.
+ * 2: who carries each task out and who wrote each comment.
+ */
+export const BACKUP_VERSION = 2;
 /** Upload cap; a board with thousands of tasks and long descriptions stays well under it. */
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 /** Agent reports can run longer than what the comment box accepts. */
@@ -24,6 +28,8 @@ const MAX_BACKUP_COMMENT_LENGTH = 1_000_000;
 const rowId = z.number().int().positive();
 const timestamp = z.iso.datetime({ offset: true });
 const dayKey = z.string().refine(isDayKey);
+/** Someone's username; null for nobody, and in files from before version 2. */
+const username = z.string().max(200).nullable().default(null);
 
 const tagSchema = z.object({
   id: rowId,
@@ -34,6 +40,7 @@ const tagSchema = z.object({
 
 const commentSchema = z.object({
   author: z.enum(COMMENT_AUTHORS),
+  username,
   body: z.string().min(1).max(MAX_BACKUP_COMMENT_LENGTH),
   createdAt: timestamp,
 });
@@ -51,6 +58,7 @@ const taskSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
   completedAt: timestamp.nullable(),
+  assignee: username,
   tagIds: z.array(rowId).max(50),
   comments: z.array(commentSchema),
 });
@@ -88,7 +96,7 @@ const dataSchema = z
 
 const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT),
-  version: z.literal(BACKUP_VERSION),
+  version: z.number().int().min(1).max(BACKUP_VERSION),
   exportedAt: timestamp,
   data: dataSchema,
 });

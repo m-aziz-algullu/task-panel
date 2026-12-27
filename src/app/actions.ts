@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { isHexColor } from "@/lib/colors";
@@ -14,18 +14,26 @@ import { abortSession, pokeAgentWorker } from "@/lib/agent/worker";
 import { appTimeZone, getClock, loadTask, toComment, toRoutine } from "@/lib/data";
 import { isDayKey } from "@/lib/dates";
 import { agentEnabled } from "@/lib/openclaw/connection";
+import { placeInColumn } from "@/lib/ordering";
+import { canWorkOn, isAdmin } from "@/lib/permissions";
+import { pokePushDispatcher } from "@/lib/push/dispatcher";
+import { assignTask, createRequest, decideRequest, withdrawRequest } from "@/lib/requests";
 import { InvalidDocumentError, normalizeDocument } from "@/lib/rich-text/document";
 import { nextRunAt, parseSchedule, routineScheduleSchema, type RoutineSchedule } from "@/lib/routine-schedule";
 import { createTaskFromRoutine, pokeRoutineScheduler } from "@/lib/routine-scheduler";
-import { requireSession } from "@/lib/session";
-import { completedAtFor, topPosition } from "@/lib/task-status";
+import { requireSession, type CurrentUser } from "@/lib/session";
+import { closeRequestsOnDone, completedAtFor, lockBoard, moveTaskTo, topPosition } from "@/lib/task-status";
+import { setAccountActive } from "@/lib/team";
+import { UserError } from "@/lib/user-error";
 import {
   LIMIT_MODES,
   MAX_COMMENT_LENGTH,
   MAX_ROUTINE_BODY_LENGTH,
+  REQUEST_KINDS,
   STATUSES,
   type AgentRun,
   type AgentRunInput,
+  type RequestKind,
   type Routine,
   type RoutineInput,
   type Status,
@@ -58,6 +66,7 @@ const taskInput = z.object({
     .refine((value) => isDayKey(value) && value <= getClock().today, msg("errors.dayInvalid"))
     .optional(),
   tagIds: z.array(id).max(50),
+  assigneeId: id.nullable(),
 });
 
 const commentBody = z
@@ -94,6 +103,7 @@ const routineInput = z.object({
 });
 
 function fail(error: unknown): { ok: false; error: MessageKey } {
+  if (error instanceof UserError) return { ok: false, error: error.key };
   if (error instanceof z.ZodError) {
     // Custom messages above are keys; anything else (type errors etc.) is a generic "invalid".
     const message = error.issues[0]?.message ?? "";
@@ -107,6 +117,11 @@ function fail(error: unknown): { ok: false; error: MessageKey } {
   return { ok: false, error: "errors.generic" };
 }
 
+/** Everything but one's own tasks, comments and requests is the admin's. The UI hides it; this enforces it. */
+function assertAdmin(user: CurrentUser): void {
+  if (!isAdmin(user)) throw new UserError("errors.forbidden");
+}
+
 async function setTags(db: Db, taskId: number, tagIds: number[]) {
   await db.delete(taskTags).where(eq(taskTags.taskId, taskId));
   const unique = [...new Set(tagIds)];
@@ -117,12 +132,14 @@ async function setTags(db: Db, taskId: number, tagIds: number[]) {
 }
 
 export async function createTask(raw: TaskInput): Promise<ActionResult<Task>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const input = taskInput.parse(raw);
     const description = normalizeDocument(input.descriptionDoc);
     const db = await getDb();
     const taskId = await db.transaction(async (tx) => {
+      await lockBoard(tx);
       const [row] = await tx
         .insert(tasks)
         .values({
@@ -136,12 +153,14 @@ export async function createTask(raw: TaskInput): Promise<ActionResult<Task>> {
           position: await topPosition(tx, input.status),
           completedAt: completedAtFor(input.status, null, input.completedDay),
         })
-        .returning({ id: tasks.id });
+        .returning({ id: tasks.id, assigneeId: tasks.assigneeId });
       await setTags(tx, row.id, input.tagIds);
+      await assignTask(tx, row, input.assigneeId, user);
       return row.id;
     });
+    pokePushDispatcher();
     await syncAgentTag(db, { id: taskId, status: input.status }, [], input.tagIds);
-    const task = await loadTask(db, taskId);
+    const task = await loadTask(db, taskId, user);
     refresh();
     return { ok: true, data: task! };
   } catch (error) {
@@ -149,43 +168,50 @@ export async function createTask(raw: TaskInput): Promise<ActionResult<Task>> {
   }
 }
 
-export async function updateTask(rawId: number, raw: TaskInput): Promise<ActionResult<Task>> {
-  await requireSession();
+/**
+ * Saves the fields that were edited. The rest stay as they are now, so an open dialog
+ * can't undo what someone else (or the agent) did to the task meanwhile.
+ */
+export async function updateTask(rawId: number, raw: Partial<TaskInput>): Promise<ActionResult<Task>> {
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const taskId = id.parse(rawId);
-    const input = taskInput.parse(raw);
-    const description = normalizeDocument(input.descriptionDoc);
+    const input = taskInput.partial().parse(raw);
+    const description = input.descriptionDoc === undefined ? null : normalizeDocument(input.descriptionDoc);
     const db = await getDb();
     const previousTagIds = await db
       .select({ tagId: taskTags.tagId })
       .from(taskTags)
       .where(eq(taskTags.taskId, taskId))
       .then((rows) => rows.map((row) => row.tagId));
-    const found = await db.transaction(async (tx) => {
-      const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskId));
-      if (!current) return false;
-      const statusChanged = current.status !== input.status;
+    const status = await db.transaction(async (tx) => {
+      await lockBoard(tx);
+      const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
+      if (!current) throw new UserError("errors.taskNotFound");
+      const status = input.status ?? (current.status as Status);
       await tx
         .update(tasks)
         .set({
           title: input.title,
-          description: description.text,
-          descriptionDoc: description.doc,
-          status: input.status,
+          ...(description ? { description: description.text, descriptionDoc: description.doc } : {}),
+          status,
           storyPoints: input.storyPoints,
           day: input.day,
           dueDate: input.dueDate,
-          completedAt: completedAtFor(input.status, current, input.completedDay),
+          completedAt: completedAtFor(status, current, input.completedDay),
           updatedAt: new Date(),
-          ...(statusChanged ? { position: await topPosition(tx, input.status) } : {}),
+          ...(status === current.status ? {} : { position: await topPosition(tx, status) }),
         })
         .where(eq(tasks.id, taskId));
-      await setTags(tx, taskId, input.tagIds);
-      return true;
+      if (input.tagIds) await setTags(tx, taskId, input.tagIds);
+      if (input.assigneeId !== undefined) await assignTask(tx, current, input.assigneeId, user);
+      await closeRequestsOnDone(tx, taskId, status);
+      return status;
     });
-    if (!found) return { ok: false, error: "errors.taskNotFound" };
-    await syncAgentTag(db, { id: taskId, status: input.status }, previousTagIds, input.tagIds);
-    const task = await loadTask(db, taskId);
+    pokePushDispatcher();
+    if (input.tagIds) await syncAgentTag(db, { id: taskId, status }, previousTagIds, input.tagIds);
+    const task = await loadTask(db, taskId, user);
     refresh();
     return { ok: true, data: task! };
   } catch (error) {
@@ -193,7 +219,6 @@ export async function updateTask(rawId: number, raw: TaskInput): Promise<ActionR
   }
 }
 
-/** Moves a task to `status` and stores that column's order as given. */
 const moveResolution = z
   .object({
     /** Re-plan the task onto this day. */
@@ -203,22 +228,29 @@ const moveResolution = z
   })
   .optional();
 
+/**
+ * Moves a task to `status`, at its place in `order` (that column as the browser shows
+ * it). An employee moves only the tasks they carry out, and nothing but the status
+ * and place changes: the task's day stays what the admin planned.
+ */
 export async function moveTask(
   rawId: number,
   rawStatus: Status,
   rawOrder: number[],
   rawResolution?: { day?: string; completedDay?: string },
 ): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
     const taskId = id.parse(rawId);
     const status = z.enum(STATUSES).parse(rawStatus);
     const order = z.array(id).max(5000).parse(rawOrder);
-    const resolution = moveResolution.parse(rawResolution);
+    const resolution = isAdmin(user) ? moveResolution.parse(rawResolution) : undefined;
     const db = await getDb();
     await db.transaction(async (tx) => {
-      const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskId));
+      await lockBoard(tx);
+      const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
       if (!current) return;
+      if (!canWorkOn(user, current)) throw new UserError("errors.forbidden");
       await tx
         .update(tasks)
         .set({
@@ -228,12 +260,41 @@ export async function moveTask(
           updatedAt: new Date(),
         })
         .where(eq(tasks.id, taskId));
-      for (const [index, orderedId] of order.entries()) {
-        await tx
-          .update(tasks)
-          .set({ position: index })
-          .where(and(eq(tasks.id, orderedId), eq(tasks.status, status)));
+      // Placed into the column as it is now: others may have moved cards since the browser loaded it.
+      const column = await tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(eq(tasks.status, status))
+        .orderBy(asc(tasks.position), desc(tasks.id));
+      const placed = placeInColumn(
+        column.map((task) => task.id),
+        order,
+        taskId,
+      );
+      for (const [index, orderedId] of placed.entries()) {
+        await tx.update(tasks).set({ position: index }).where(eq(tasks.id, orderedId));
       }
+      await closeRequestsOnDone(tx, taskId, status);
+    });
+    refresh();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Changes only a task's status, from the dialog of whoever carries it out. */
+export async function setTaskStatus(rawId: number, rawStatus: Status): Promise<ActionResult> {
+  const user = await requireSession();
+  try {
+    const taskId = id.parse(rawId);
+    const status = z.enum(STATUSES).parse(rawStatus);
+    const db = await getDb();
+    await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
+      if (!current) throw new UserError("errors.taskNotFound");
+      if (!canWorkOn(user, current)) throw new UserError("errors.forbidden");
+      await moveTaskTo(tx, taskId, status);
     });
     refresh();
     return { ok: true, data: undefined };
@@ -243,8 +304,9 @@ export async function moveTask(
 }
 
 export async function deleteTask(rawId: number): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const db = await getDb();
     const taskId = id.parse(rawId);
     const run = await activeRun(db, taskId);
@@ -259,27 +321,87 @@ export async function deleteTask(rawId: number): Promise<ActionResult> {
 }
 
 export async function addComment(rawTaskId: number, rawBody: string): Promise<ActionResult<TaskComment>> {
-  await requireSession();
+  const user = await requireSession();
   try {
     const taskId = id.parse(rawTaskId);
     const body = commentBody.parse(rawBody);
     const db = await getDb();
-    const [task] = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, taskId));
-    if (!task) return { ok: false, error: "errors.taskNotFound" };
-    const [row] = await db.insert(taskComments).values({ taskId, author: "user", body }).returning();
-    // On a task the agent has worked on, the comment carries the conversation on.
-    if (await continueFromComment(db, taskId)) refresh();
-    return { ok: true, data: toComment(row) };
+    const [task] = await db.select({ assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, taskId));
+    if (!task) throw new UserError("errors.taskNotFound");
+    if (!canWorkOn(user, task)) throw new UserError("errors.forbidden");
+    const [row] = await db.insert(taskComments).values({ taskId, author: "user", userId: user.id, body }).returning();
+    // On a task the agent has worked on, an admin's comment carries the conversation
+    // on. An employee's doesn't: the agent works for them only once an admin agrees.
+    if (isAdmin(user) && (await continueFromComment(db, taskId))) refresh();
+    return { ok: true, data: toComment(row, user.name) };
   } catch (error) {
     return fail(error);
   }
 }
 
+/** An admin deletes any comment, an employee only what they wrote themselves. */
 export async function deleteComment(rawId: number): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
     const db = await getDb();
-    await db.delete(taskComments).where(eq(taskComments.id, id.parse(rawId)));
+    const own = and(eq(taskComments.author, "user"), eq(taskComments.userId, user.id));
+    const deleted = await db
+      .delete(taskComments)
+      .where(and(eq(taskComments.id, id.parse(rawId)), isAdmin(user) ? undefined : own))
+      .returning({ id: taskComments.id });
+    if (deleted.length === 0 && !isAdmin(user)) throw new UserError("errors.forbidden");
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** An employee asks an admin for a task: to take it on, or to have it handed to the agent. */
+export async function requestTask(rawTaskId: number, rawKind: RequestKind): Promise<ActionResult> {
+  const user = await requireSession();
+  try {
+    await createRequest(await getDb(), user, id.parse(rawTaskId), z.enum(REQUEST_KINDS).parse(rawKind));
+    pokePushDispatcher();
+    refresh();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function withdrawTaskRequest(rawId: number): Promise<ActionResult> {
+  const user = await requireSession();
+  try {
+    await withdrawRequest(await getDb(), user, id.parse(rawId));
+    refresh();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Approves or rejects an employee's request; an approved agent request starts the run. */
+export async function decideTaskRequest(rawId: number, rawApprove: boolean): Promise<ActionResult> {
+  const user = await requireSession();
+  try {
+    assertAdmin(user);
+    const decision = await decideRequest(await getDb(), user, id.parse(rawId), z.boolean().parse(rawApprove));
+    pokePushDispatcher();
+    if (decision.kind === "agent" && decision.approved) pokeAgentWorker();
+    refresh();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Closes an employee's account, or opens it again. */
+export async function setPersonActive(rawId: number, rawActive: boolean): Promise<ActionResult> {
+  const user = await requireSession();
+  try {
+    assertAdmin(user);
+    await setAccountActive(await getDb(), id.parse(rawId), z.boolean().parse(rawActive));
+    refresh();
     return { ok: true, data: undefined };
   } catch (error) {
     return fail(error);
@@ -296,8 +418,9 @@ export async function startAgentRun(
   raw: AgentRunInput,
   fresh = false,
 ): Promise<ActionResult<AgentRun>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const taskId = id.parse(rawTaskId);
     const input = agentRunInput.parse(raw);
     if (!agentEnabled()) return { ok: false, error: "errors.agentUnavailable" };
@@ -317,8 +440,9 @@ export async function startAgentRun(
 
 /** Stops the task's queued or running agent run. */
 export async function stopAgentRun(rawTaskId: number): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const db = await getDb();
     const run = await activeRun(db, id.parse(rawTaskId));
     if (run) {
@@ -345,8 +469,9 @@ async function nameTaken(db: Db, name: string, exceptId?: number): Promise<boole
 }
 
 export async function createTag(raw: TagInput): Promise<ActionResult<Tag>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const input = tagInput.parse(raw);
     const db = await getDb();
     if (await nameTaken(db, input.name)) return { ok: false, error: "errors.tagExists" };
@@ -362,8 +487,9 @@ export async function createTag(raw: TagInput): Promise<ActionResult<Tag>> {
 }
 
 export async function updateTag(rawId: number, raw: TagInput): Promise<ActionResult<Tag>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const tagId = id.parse(rawId);
     const input = tagInput.parse(raw);
     const db = await getDb();
@@ -382,8 +508,9 @@ export async function updateTag(rawId: number, raw: TagInput): Promise<ActionRes
 }
 
 export async function deleteTag(rawId: number): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const db = await getDb();
     await db.delete(tags).where(eq(tags.id, id.parse(rawId)));
     refresh();
@@ -399,8 +526,9 @@ function firstRun(schedule: RoutineSchedule | null): Date | null {
 }
 
 export async function createRoutine(raw: RoutineInput): Promise<ActionResult<Routine>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const input = routineInput.parse(raw);
     const db = await getDb();
     const [row] = await db
@@ -416,8 +544,9 @@ export async function createRoutine(raw: RoutineInput): Promise<ActionResult<Rou
 }
 
 export async function updateRoutine(rawId: number, raw: RoutineInput): Promise<ActionResult<Routine>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const routineId = id.parse(rawId);
     const input = routineInput.parse(raw);
     const db = await getDb();
@@ -448,8 +577,9 @@ export async function updateRoutine(rawId: number, raw: RoutineInput): Promise<A
 
 /** Creates the routine's task right away, without waiting for (or moving) its schedule. */
 export async function runRoutineNow(rawId: number): Promise<ActionResult<{ taskId: number }>> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const db = await getDb();
     const result = await createTaskFromRoutine(db, id.parse(rawId));
     if (!result) return { ok: false, error: "errors.routineNotFound" };
@@ -462,8 +592,9 @@ export async function runRoutineNow(rawId: number): Promise<ActionResult<{ taskI
 }
 
 export async function deleteRoutine(rawId: number): Promise<ActionResult> {
-  await requireSession();
+  const user = await requireSession();
   try {
+    assertAdmin(user);
     const db = await getDb();
     await db.delete(routines).where(eq(routines.id, id.parse(rawId)));
     refresh();

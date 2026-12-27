@@ -3,7 +3,7 @@
 import type { AgentRunInput, RunStatus, Status } from "../types";
 
 /**
- * What a new comment from the user does: nothing (no agent, never handed to the
+ * What a new comment from an admin does: nothing (no agent, never handed to the
  * agent, or already done), nothing yet (a run is queued or running; it gets
  * picked up when that run ends), or a new turn right away.
  */
@@ -22,19 +22,19 @@ export function commentContinuation({
 }
 
 /**
- * After a run ends: the user commented while it ran, so the conversation goes
- * on. Not after the user stopped it, and not once the task is done.
+ * After a run ends: an admin commented while it ran, so the conversation goes
+ * on. Not after it was stopped, and not once the task is done.
  */
 export function continuesAfterRun({
   runStatus,
   taskStatus,
-  userCommentsSinceStart,
+  adminCommentsSinceStart,
 }: {
   runStatus: RunStatus;
   taskStatus: Status;
-  userCommentsSinceStart: number;
+  adminCommentsSinceStart: number;
 }): boolean {
-  return runStatus !== "aborted" && taskStatus !== "done" && userCommentsSinceStart > 0;
+  return runStatus !== "aborted" && taskStatus !== "done" && adminCommentsSinceStart > 0;
 }
 
 /** A follow-up keeps the settings of the run it continues. */

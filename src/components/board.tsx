@@ -25,15 +25,19 @@ import { moveTask } from "@/app/actions";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
 import { placeInColumn } from "@/lib/ordering";
+import { canWorkOn, isAdmin } from "@/lib/permissions";
+import { EMPTY_FILTERS, isFiltering, matchesFilters, type Filters } from "@/lib/task-filters";
 import { STATUSES, STATUS_META, type Clock, type Routine, type Status, type Tag, type Task } from "@/lib/types";
-import { EMPTY_FILTERS, FilterBar, isFiltering, matchesFilters, shortcutBlocked, type Filters } from "./filters";
+import { FilterBar, shortcutBlocked } from "./filters";
 import { DoneDayPrompt, type DoneResolution } from "./done-day-prompt";
 import { RoutineDialog, RoutinesColumn } from "./routines";
+import { useHoldLiveSync } from "./live-sync";
 import { TagManager } from "./tag-manager";
 import { CARD_WIDTH, COLUMN_WIDTH } from "./card-size";
 import { TaskCard } from "./task-card";
 import { TaskDialog } from "./task-dialog";
-import { useAgentRefresh } from "./use-agent-refresh";
+import { OpenTask } from "./open-task";
+import { useTeam } from "./team-context";
 import { useDayRollover } from "./use-day-rollover";
 
 type PendingMove = { movedId: number; from: Status; to: Status; order: number[] };
@@ -55,32 +59,38 @@ function byPosition(a: Task, b: Task) {
 
 function SortableTask({
   task,
+  movable,
   tagsById,
   today,
   onOpen,
 }: {
   task: Task;
+  /** An employee moves only their own tasks; the others stay put and open on click. */
+  movable: boolean;
   tagsById: Map<number, Tag>;
   today: string;
   onOpen: (task: Task) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+    // Still a place to drop next to.
+    disabled: { draggable: !movable },
+  });
 
   return (
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      {...attributes}
-      {...listeners}
+      {...(movable ? { ...attributes, ...listeners } : { role: "button", tabIndex: 0 })}
       aria-label={task.title}
       onClick={() => onOpen(task)}
       onKeyDown={(event) => {
         if (event.key === "Enter") onOpen(task);
         else listeners?.onKeyDown?.(event);
       }}
-      className={`cursor-grab rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent active:cursor-grabbing ${
-        isDragging ? "opacity-30" : ""
-      }`}
+      className={`rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+        movable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+      } ${isDragging ? "opacity-30" : ""}`}
     >
       <TaskCard task={task} tagsById={tagsById} today={today} />
     </div>
@@ -100,7 +110,8 @@ function Column({
   total: number;
   highlighted: boolean;
   children: React.ReactNode;
-  onAdd: () => void;
+  /** Left out for people who can't create tasks. */
+  onAdd?: () => void;
 }) {
   const { t } = useI18n();
   const { setNodeRef } = useDroppable({ id: columnId(status) });
@@ -127,9 +138,11 @@ function Column({
             {points} SP
           </span>
         )}
-        <button type="button" className="icon-btn ml-auto size-7" title={t("board.addToColumn", { column: meta.label })} onClick={onAdd}>
-          <Plus className="size-4" />
-        </button>
+        {onAdd && (
+          <button type="button" className="icon-btn ml-auto size-7" title={t("board.addToColumn", { column: meta.label })} onClick={onAdd}>
+            <Plus className="size-4" />
+          </button>
+        )}
       </header>
       <div ref={setNodeRef} className="flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
         {children}
@@ -170,14 +183,16 @@ export function Board({
   const [overStatus, setOverStatus] = useState<Status | null>(null);
   const [pendingDone, setPendingDone] = useState<PendingMove | null>(null);
   const { t, intlLocale } = useI18n();
+  const { user } = useTeam();
+  const admin = isAdmin(user);
   const [error, setError] = useState<MessageKey | null>(null);
-  const [, startTransition] = useTransition();
+  const [moving, startTransition] = useTransition();
   const lastDragEnd = useRef(0);
   const dndId = useId();
 
   useDayRollover(clock.nextDayAt);
-  // Not mid-drag: a refresh resets the optimistic order.
-  useAgentRefresh(tasks.some((task) => task.agentRun != null) && activeId === null);
+  // A refresh resets the optimistic order.
+  useHoldLiveSync(activeId !== null || moving);
 
   const tagsById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag])), [tags]);
 
@@ -199,6 +214,7 @@ export function Board({
   );
 
   useEffect(() => {
+    if (!admin) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.key === "n" || event.key === "N") && !shortcutBlocked(event)) {
         event.preventDefault();
@@ -207,7 +223,7 @@ export function Board({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [admin]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -318,8 +334,9 @@ export function Board({
     );
     const moved = tasks.find((task) => task.id === movedId);
     const move = { movedId, from, to, order };
-    // A task planned for another day needs a decision before it can land in Done.
-    if (moved && to === "done" && from !== "done" && moved.day !== clock.today) {
+    // A task planned for another day needs a decision before it can land in Done. An
+    // employee doesn't plan: theirs is simply finished now.
+    if (admin && moved && to === "done" && from !== "done" && moved.day !== clock.today) {
       setPendingDone(move);
       return;
     }
@@ -335,19 +352,21 @@ export function Board({
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <FilterBar tags={tags} filters={filters} onChange={setFilters} />
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" className="btn btn-outline" onClick={() => setDialog({ kind: "tags" })}>
-            <Tags className="size-4" /> {t("board.tags")}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            title={t("board.newTaskShortcut")}
-            onClick={() => setDialog({ kind: "create", status: "backlog" })}
-          >
-            <Plus className="size-4" /> {t("board.newTask")}
-          </button>
-        </div>
+        {admin && (
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" className="btn btn-outline" onClick={() => setDialog({ kind: "tags" })}>
+              <Tags className="size-4" /> {t("board.tags")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              title={t("board.newTaskShortcut")}
+              onClick={() => setDialog({ kind: "create", status: "backlog" })}
+            >
+              <Plus className="size-4" /> {t("board.newTask")}
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -381,21 +400,30 @@ export function Board({
                 tasks={column.visible}
                 total={column.all.length}
                 highlighted={activeId != null && overStatus === status && statusOf(activeId) !== status}
-                onAdd={() => setDialog({ kind: "create", status })}
+                onAdd={admin ? () => setDialog({ kind: "create", status }) : undefined}
               >
                 <SortableContext items={column.visible.map((task) => task.id)} strategy={verticalListSortingStrategy}>
                   {column.visible.map((task) => (
-                    <SortableTask key={task.id} task={task} tagsById={tagsById} today={clock.today} onOpen={openTask} />
+                    <SortableTask
+                      key={task.id}
+                      task={task}
+                      movable={canWorkOn(user, task)}
+                      tagsById={tagsById}
+                      today={clock.today}
+                      onOpen={openTask}
+                    />
                   ))}
                 </SortableContext>
               </Column>
             );
           })}
-          <RoutinesColumn
-            routines={routines}
-            onOpen={(routine) => setDialog({ kind: "routine", routineId: routine.id })}
-            onAdd={() => setDialog({ kind: "routine", routineId: null })}
-          />
+          {admin && (
+            <RoutinesColumn
+              routines={routines}
+              onOpen={(routine) => setDialog({ kind: "routine", routineId: routine.id })}
+              onAdd={() => setDialog({ kind: "routine", routineId: null })}
+            />
+          )}
         </div>
         <DragOverlay>
           {activeTask && (
@@ -420,7 +448,7 @@ export function Board({
         />
       )}
       {dialog?.kind === "edit" && editingTask && (
-        <TaskDialog
+        <OpenTask
           key={editingTask.id}
           task={editingTask}
           tags={tags}

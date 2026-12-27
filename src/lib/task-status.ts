@@ -1,12 +1,31 @@
 import "server-only";
 
-import { min, eq } from "drizzle-orm";
+import { and, eq, min, sql } from "drizzle-orm";
 import { getClock } from "./data";
 import { addDays, dayKey, startOfDay } from "./dates";
 import { schema, type Db } from "./db";
 import type { Status } from "./types";
 
-const { tasks } = schema;
+const { tasks, taskRequests } = schema;
+
+/**
+ * Taken first by every change that touches several tasks at once (a column's order,
+ * everything one person has) or says who works on a task, so two of them wait for
+ * each other instead of deadlocking. Row locks follow in one order everywhere:
+ * task, then its run, then its requests.
+ */
+export async function lockBoard(tx: Db): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(727276)`);
+}
+
+/** A finished task can't be taken on or handed over any more, so what people still asked for it is closed. */
+export async function closeRequestsOnDone(db: Db, taskId: number, status: Status): Promise<void> {
+  if (status !== "done") return;
+  await db
+    .update(taskRequests)
+    .set({ status: "cancelled", decidedAt: sql`now()` })
+    .where(and(eq(taskRequests.taskId, taskId), eq(taskRequests.status, "pending")));
+}
 
 /** Position that puts a task on top of `status`'s column. */
 export async function topPosition(db: Db, status: Status): Promise<number> {
@@ -54,4 +73,5 @@ export async function moveTaskTo(db: Db, taskId: number, status: Status): Promis
       updatedAt: new Date(),
     })
     .where(eq(tasks.id, taskId));
+  await closeRequestsOnDone(db, taskId, status);
 }

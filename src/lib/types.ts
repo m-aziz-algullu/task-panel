@@ -1,6 +1,7 @@
 // Client-safe types and constants shared by the server and the browser.
 
 import type { JSONContent } from "@tiptap/core";
+import type { Role } from "./permissions";
 import type { RoutineSchedule } from "./routine-schedule";
 
 export const STATUSES = ["backlog", "in_progress", "pending", "done"] as const;
@@ -42,6 +43,10 @@ export type Task = {
   completedDay: string | null;
   /** The agent run currently queued or running for this task, if any. */
   agentRun: RunStatus | null;
+  /** The person who carries it out, if anyone. */
+  assigneeId: number | null;
+  /** Requests waiting for an admin: all of them for an admin, only their own for an employee. */
+  requests: PendingRequest[];
 };
 
 export type TaskInput = {
@@ -55,9 +60,44 @@ export type TaskInput = {
   /** Day (YYYY-MM-DD) to record the completion on; only used while the status is done. */
   completedDay?: string;
   tagIds: number[];
+  assigneeId: number | null;
 };
 
-/** Who wrote a comment: you, the agent working on the task, or the app reporting on a run. */
+/** Someone with an account, as the others see them. */
+export type Person = {
+  id: number;
+  name: string;
+  username: string;
+  role: Role;
+  /** False once an admin closed the account. */
+  active: boolean;
+};
+
+/** What an employee can ask an admin for: to take the task on, or to have it handed to the agent. */
+export const REQUEST_KINDS = ["claim", "agent"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
+
+export type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+/** A request that waits for an admin's decision. */
+export type PendingRequest = {
+  id: number;
+  kind: RequestKind;
+  /** The person who asks. */
+  userId: number;
+  createdAt: string;
+};
+
+/** A request as the requests page lists it, decided or not. */
+export type TaskRequest = PendingRequest & {
+  status: RequestStatus;
+  task: { id: number; title: string; status: Status };
+  decidedAt: string | null;
+  /** The admin who decided; null while it waits, or when it was closed without a decision. */
+  decidedBy: number | null;
+};
+
+/** Who wrote a comment: a person, the agent working on the task, or the app reporting on a run. */
 export const COMMENT_AUTHORS = ["user", "agent", "system"] as const;
 export type CommentAuthor = (typeof COMMENT_AUTHORS)[number];
 
@@ -67,6 +107,9 @@ export type TaskComment = {
   id: number;
   taskId: number;
   author: CommentAuthor;
+  /** The person behind a 'user' comment. */
+  userId: number | null;
+  userName: string | null;
   body: string;
   /** The agent run that wrote it (agent and system comments). */
   runId: number | null;
@@ -100,8 +143,8 @@ export type AgentRun = {
   id: number;
   taskId: number;
   status: RunStatus;
-  /** Who started it: the run panel, the agent tag, a comment continuing the conversation, or a scheduled routine. */
-  trigger: "manual" | "tag" | "comment" | "routine";
+  /** What started it: the run panel, the agent tag, a comment continuing the conversation, a routine, or an approved request. */
+  trigger: "manual" | "tag" | "comment" | "routine" | "request";
   agentId: string | null;
   model: string | null;
   thinking: string | null;

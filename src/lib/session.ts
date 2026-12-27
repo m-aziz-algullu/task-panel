@@ -7,10 +7,11 @@ import { localizedRedirect } from "@/i18n/redirect";
 import { cache } from "react";
 import { SESSION_COOKIE, SESSION_TTL_MS, newSessionToken, sessionIdFromToken } from "./auth";
 import { getDb, schema, type Db } from "./db";
+import { isAdmin, type Role } from "./permissions";
 
 const { users, sessions } = schema;
 
-export type CurrentUser = { id: number; name: string; email: string; role: string };
+export type CurrentUser = { id: number; name: string; username: string; role: Role };
 
 /** The signed-in user for this request, or null. Cached per request. */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
@@ -21,12 +22,12 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!token) return null;
   const db = await getDb();
   const [row] = await db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+    .select({ id: users.id, name: users.name, username: users.username, role: users.role })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     // The database's clock, not `new Date()`: Next.js forbids reading the time while prerendering.
-    .where(and(eq(sessions.id, sessionIdFromToken(token)), gt(sessions.expiresAt, sql`now()`)));
-  return row ?? null;
+    .where(and(eq(sessions.id, sessionIdFromToken(token)), gt(sessions.expiresAt, sql`now()`), eq(users.active, true)));
+  return row ? { ...row, role: row.role as Role } : null;
 });
 
 /** Redirects to the login page unless the request carries a valid session. */
@@ -34,6 +35,12 @@ export async function requireSession(): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!user) return localizedRedirect("/login");
   return user;
+}
+
+/** For admin-only pages: everyone else goes back to the board. */
+export async function requireAdmin(): Promise<CurrentUser> {
+  const user = await requireSession();
+  return isAdmin(user) ? user : localizedRedirect("/");
 }
 
 export async function hasUsers(db?: Db): Promise<boolean> {

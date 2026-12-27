@@ -7,6 +7,7 @@ import { NotificationsPanel } from "@/components/notifications-panel";
 import { getI18n } from "@/i18n/server";
 import { appTimeZone } from "@/lib/data";
 import { getDb } from "@/lib/db";
+import { isAdmin } from "@/lib/permissions";
 import { listPushDevices } from "@/lib/push/subscriptions";
 import { VapidConfigError, getVapidKeys } from "@/lib/push/vapid";
 import { requireSession } from "@/lib/session";
@@ -29,13 +30,16 @@ async function pushPublicKey(): Promise<string | null> {
 
 async function SettingsData() {
   await connection();
-  await requireSession();
-  const [devices, publicKey] = await Promise.all([getDb().then(listPushDevices), pushPublicKey()]);
+  const user = await requireSession();
+  const [devices, publicKey] = await Promise.all([
+    getDb().then((db) => listPushDevices(db, user.id)),
+    pushPublicKey(),
+  ]);
   const timeZone = appTimeZone();
   return (
     <>
-      <NotificationsPanel devices={devices} publicKey={publicKey} timeZone={timeZone} />
-      <BackupPanel timeZone={timeZone} />
+      <NotificationsPanel key={user.id} role={user.role} devices={devices} publicKey={publicKey} timeZone={timeZone} />
+      {isAdmin(user) && <BackupPanel timeZone={timeZone} />}
     </>
   );
 }

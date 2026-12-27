@@ -6,7 +6,7 @@ import { MAX_COMMENT_LENGTH, type LimitMode, type Task, type TaskComment } from 
 export type PromptInput = {
   task: Pick<Task, "id" | "title" | "description" | "status" | "day" | "dueDate">;
   tagNames: string[];
-  comments: Pick<TaskComment, "author" | "body" | "createdAt">[];
+  comments: Pick<TaskComment, "author" | "userName" | "body" | "createdAt">[];
   instructions: string;
   tokenLimit: number;
   limitMode: LimitMode;
@@ -15,7 +15,11 @@ export type PromptInput = {
 
 type Limits = Pick<PromptInput, "tokenLimit" | "limitMode" | "timeoutSeconds">;
 
-const AUTHOR_LABEL = { user: "user", agent: "agent", system: "Task Panel" } as const;
+/** Who wrote a comment, as the agent reads it: people by name, since several can work on a task. */
+function authorLabel(comment: Pick<TaskComment, "author" | "userName">): string {
+  if (comment.author === "user") return comment.userName ?? "user";
+  return comment.author === "agent" ? "agent" : "Task Panel";
+}
 
 /**
  * Every model call re-reads the whole conversation, so whatever a step pulls in
@@ -62,7 +66,7 @@ function limitsSection({ tokenLimit, limitMode, timeoutSeconds }: Limits): strin
 export function buildRunPrompt(input: PromptInput): string {
   const { task } = input;
   const sections = [
-    `You are working on task #${task.id} from Task Panel, the user's personal kanban board. Do the task, then end with a report as described below.`,
+    `You are working on task #${task.id} from Task Panel, the team's kanban board. Do the task, then end with a report as described below.`,
     [
       "## Task",
       `Title: ${task.title}`,
@@ -75,8 +79,8 @@ export function buildRunPrompt(input: PromptInput): string {
   if (input.comments.length > 0) {
     sections.push(
       [
-        "## Earlier comments (oldest first; the user's latest ones are instructions for this run)",
-        ...input.comments.map((c) => `[${c.createdAt} · ${AUTHOR_LABEL[c.author]}] ${c.body}`),
+        "## Earlier comments (oldest first; the latest ones from people are instructions for this run)",
+        ...input.comments.map((c) => `[${c.createdAt} · ${authorLabel(c)}] ${c.body}`),
       ].join("\n"),
     );
   }
@@ -89,8 +93,8 @@ export function buildRunPrompt(input: PromptInput): string {
 
 export type FollowUpInput = Limits & {
   task: Pick<Task, "id" | "title" | "description">;
-  /** The user's comments since the previous run started, oldest first. */
-  newComments: Pick<TaskComment, "body" | "createdAt">[];
+  /** People's comments since the previous run started, oldest first. */
+  newComments: Pick<TaskComment, "author" | "userName" | "body" | "createdAt">[];
 };
 
 /**
@@ -102,9 +106,10 @@ export function buildFollowUpPrompt(input: FollowUpInput): string {
   return [
     `Task Panel: the user followed up on task #${task.id} ("${task.title}"). Continue from where you left off in this conversation: take their comments into account, answer them, change course or carry on with the work as they ask.`,
     input.newComments.length > 0
-      ? ["## New comments from the user (oldest first)", ...input.newComments.map((c) => `[${c.createdAt}] ${c.body}`)].join(
-          "\n",
-        )
+      ? [
+          "## New comments from the user (oldest first)",
+          ...input.newComments.map((c) => `[${c.createdAt} · ${authorLabel(c)}] ${c.body}`),
+        ].join("\n")
       : "## New comments from the user\n(none: the user asked you to carry on with the task)",
     ["## The task as it stands", `Title: ${task.title}`, "Description:", task.description.trim() || "(none)"].join("\n"),
     workSection(),

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { deliverDuePush, queuePush } from "@/lib/push/delivery";
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   const [subscription] = await db
     .select({ id: pushSubscriptions.id })
     .from(pushSubscriptions)
-    .where(eq(pushSubscriptions.endpoint, parsed.data.endpoint));
+    .where(and(eq(pushSubscriptions.endpoint, parsed.data.endpoint), eq(pushSubscriptions.userId, user.id)));
   if (!subscription) return failure("errors.pushNotSubscribed", 404);
 
   const [id] = await queuePush(db, testMessage, { subscriptionId: subscription.id });

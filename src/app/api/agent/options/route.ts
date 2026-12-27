@@ -4,7 +4,7 @@ import { agentDefaults } from "@/lib/agent/claude-status";
 import { getAgentSettings } from "@/lib/agent/settings";
 import { getDb } from "@/lib/db";
 import { gatewayRequest, gatewayStatus } from "@/lib/openclaw/client";
-import { getCurrentUser } from "@/lib/session";
+import { refuseNonAdmin } from "@/lib/route-auth";
 import type { AgentOptions } from "@/lib/agent/options";
 
 type ModelsList = {
@@ -14,7 +14,8 @@ type AgentsList = { defaultId?: string; agents?: { id: string; name?: string; id
 
 // What the run panel offers: the Gateway's agents and configured models, plus the defaults.
 export async function GET() {
-  if (!(await getCurrentUser())) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const refusal = await refuseNonAdmin();
+  if (refusal) return refusal;
   const db = await getDb();
   const settings = await getAgentSettings(db);
   const [configured, agents, auth, defaults, health] = await Promise.all([

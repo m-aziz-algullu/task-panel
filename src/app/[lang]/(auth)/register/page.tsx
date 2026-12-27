@@ -3,33 +3,52 @@ import { localizedRedirect } from "@/i18n/redirect";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getI18n } from "@/i18n/server";
-import { hasUsers } from "@/lib/session";
+import { getCurrentUser, hasUsers } from "@/lib/session";
 import { logSetupCode } from "@/lib/setup";
 import { AuthCard, FormSkeleton } from "../auth-card";
-import { RegisterForm } from "../auth-forms";
+import { SetupForm, SignUpForm } from "../auth-forms";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getI18n();
   return { title: t("meta.register") };
 }
 
+/**
+ * The first account is the admin's and needs the setup code; after that anyone
+ * can sign up as an employee. The actions enforce the same rule, so posting to
+ * them directly doesn't help.
+ */
 async function RegisterGate() {
-  // Sign-up exists only to create the first (admin) account. The register
-  // action enforces the same rule, so posting to it directly doesn't help.
   await connection();
-  if (await hasUsers()) return localizedRedirect("/login");
+  if (await getCurrentUser()) return localizedRedirect("/");
+  const { t } = await getI18n();
+  if (await hasUsers()) {
+    return (
+      <AuthCard title={t("auth.signUpTitle")} subtitle={t("auth.signUpSubtitle")}>
+        <SignUpForm />
+      </AuthCard>
+    );
+  }
   // Print the code again so it's in recent logs even if startup logs rotated away.
   await logSetupCode();
-  return <RegisterForm />;
+  return (
+    <AuthCard title={t("auth.registerTitle")} subtitle={t("auth.registerSubtitle")}>
+      <SetupForm />
+    </AuthCard>
+  );
 }
 
 export default async function RegisterPage() {
   const { t } = await getI18n();
   return (
-    <AuthCard title={t("auth.registerTitle")} subtitle={t("auth.registerSubtitle")}>
-      <Suspense fallback={<FormSkeleton fields={5} />}>
-        <RegisterGate />
-      </Suspense>
-    </AuthCard>
+    <Suspense
+      fallback={
+        <AuthCard title={t("auth.signUpTitle")} subtitle={t("auth.signUpSubtitle")}>
+          <FormSkeleton fields={4} />
+        </AuthCard>
+      }
+    >
+      <RegisterGate />
+    </Suspense>
   );
 }

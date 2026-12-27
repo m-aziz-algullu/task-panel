@@ -8,7 +8,7 @@ import { getDb } from "@/lib/db";
 import { readCapped, sameOrigin } from "@/lib/http";
 import { InvalidDocumentError } from "@/lib/rich-text/document";
 import { pokeRoutineScheduler } from "@/lib/routine-scheduler";
-import { getCurrentUser } from "@/lib/session";
+import { adminOrRefusal } from "@/lib/route-auth";
 
 // Download and restore of the whole board. Route handlers rather than a Server
 // Action: a backup can be far larger than a Server Action's body limit, and the
@@ -21,7 +21,8 @@ function failure(error: MessageKey, status: number) {
 }
 
 export async function GET() {
-  if (!(await getCurrentUser())) return failure("errors.unauthorized", 401);
+  const user = await adminOrRefusal();
+  if ("status" in user) return failure(user.error, user.status);
   const backup = await exportBackup(await getDb());
   const body = new TextEncoder().encode(JSON.stringify(backup, null, 2));
   return new Response(body, {
@@ -37,7 +38,8 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return failure("errors.invalid", 403);
-  if (!(await getCurrentUser())) return failure("errors.unauthorized", 401);
+  const user = await adminOrRefusal();
+  if ("status" in user) return failure(user.error, user.status);
 
   const text = await readCapped(request, MAX_BACKUP_BYTES);
   if (text === null) return failure("errors.backupTooLarge", 413);

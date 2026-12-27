@@ -5,11 +5,19 @@ export const WINDOW_MINUTES = 15;
 export type Limit = { key: string; max: number };
 
 /** Per IP, and per account so many IPs together can't guess one password either. */
-export function signInLimits(ip: string, email: string): Limit[] {
+export function signInLimits(ip: string, username: string): Limit[] {
   return [
     { key: `ip:${ip}`, max: 10 },
-    { key: `account:${email.slice(0, 200)}`, max: 50 },
+    { key: `account:${username.slice(0, 200)}`, max: 50 },
   ];
+}
+
+/**
+ * Sign-ups per IP, successful ones included, so nobody floods the panel with
+ * accounts. A whole class or office can share one address, hence the room.
+ */
+export function signUpLimits(ip: string): Limit[] {
+  return [{ key: `signup-ip:${ip}`, max: 30 }];
 }
 
 /** Wrong setup codes, per IP (the code itself is ~79 bits, this just keeps logs quiet). */

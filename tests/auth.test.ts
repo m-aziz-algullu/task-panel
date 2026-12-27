@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hashPassword, newSessionToken, normalizeEmail, sessionIdFromToken, verifyPassword } from "@/lib/auth";
+import {
+  USERNAME_PATTERN,
+  hashPassword,
+  newSessionToken,
+  normalizeUsername,
+  sessionIdFromToken,
+  verifyPassword,
+} from "@/lib/auth";
 
 describe("password hashing", () => {
   it("verifies the right password and rejects others", async () => {
@@ -30,8 +37,15 @@ describe("session tokens", () => {
   });
 });
 
-describe("normalizeEmail", () => {
-  it("trims and lowercases", () => {
-    expect(normalizeEmail("  Mehmet@Example.COM ")).toBe("mehmet@example.com");
+describe("usernames", () => {
+  it("are compared without surrounding spaces or case", () => {
+    expect(normalizeUsername("  Mehmet.Aziz ")).toBe("mehmet.aziz");
+  });
+
+  it("allow lowercase letters, digits, dots, dashes and underscores after a letter or digit", () => {
+    for (const name of ["aziz", "ayse.kaya", "user_2", "3-d"]) expect(USERNAME_PATTERN.test(name), name).toBe(true);
+    for (const name of ["", ".aziz", "ayşe", "a b", "me@example.com", "Aziz"]) {
+      expect(USERNAME_PATTERN.test(name), name).toBe(false);
+    }
   });
 });

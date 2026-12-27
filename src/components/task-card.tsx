@@ -1,9 +1,12 @@
-import { Bot, CalendarDays, Clock, Flag, LoaderCircle } from "lucide-react";
+import { Bot, CalendarDays, Clock, Flag, Hand, LoaderCircle } from "lucide-react";
 import { useI18n } from "@/i18n/client";
 import { formatLongDay, formatShortDay } from "@/lib/dates";
 import { dueAlert, type DueAlert } from "@/lib/due-date";
+import { isAdmin } from "@/lib/permissions";
 import type { Tag, Task } from "@/lib/types";
+import { PersonAvatar } from "./person-avatar";
 import { TagPill } from "./tag-pill";
+import { useTeam } from "./team-context";
 
 type TaskCardProps = {
   task: Task;
@@ -73,6 +76,34 @@ function DueDate({ alert, label, fullDate }: { alert: DueAlert | null; label: st
   );
 }
 
+/** Who carries the task out, and the requests that wait for an answer: an admin's to give, an employee's own. */
+function CardPeople({ task }: { task: Task }) {
+  const { t } = useI18n();
+  const { user, personById } = useTeam();
+  const assignee = task.assigneeId === null ? undefined : personById.get(task.assigneeId);
+  const waiting = task.requests.length;
+  if (!assignee && waiting === 0) return null;
+  const mine = assignee?.id === user.id;
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs">
+      {assignee && (
+        <span className="flex min-w-0 items-center gap-1.5" title={t("task.assigneeIs", { name: assignee.name })}>
+          <PersonAvatar id={assignee.id} name={assignee.name} />
+          <span className={`truncate ${mine ? "font-semibold text-accent" : "text-muted"}`}>
+            {mine ? t("team.you") : assignee.name}
+          </span>
+        </span>
+      )}
+      {waiting > 0 && (
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold whitespace-nowrap text-amber-700 dark:text-amber-400">
+          <Hand className="size-3.5" aria-hidden />
+          {isAdmin(user) ? t("requests.cardPending", { count: waiting }) : t("requests.cardWaiting")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function TaskCard({ task, tagsById, today, lifted }: TaskCardProps) {
   const taskTags = task.tagIds.map((id) => tagsById.get(id)).filter((tag): tag is Tag => Boolean(tag));
   const overdue = task.status !== "done" && task.day < today;
@@ -105,6 +136,7 @@ export function TaskCard({ task, tagsById, today, lifted }: TaskCardProps) {
       {task.description && (
         <p className="mt-1 line-clamp-2 text-xs break-words whitespace-pre-line text-muted">{task.description}</p>
       )}
+      <CardPeople task={task} />
       {/* Two groups that wrap as wholes: the dates on the left, id and points on the right. */}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted" data-card-footer>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

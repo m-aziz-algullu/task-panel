@@ -26,7 +26,7 @@ import { translate } from "@/i18n/translate";
 const base: PromptInput = {
   task: { id: 7, title: "Rakip fiyatlarını araştır", description: "İlk üç rakip yeter.", status: "backlog", day: "2026-10-18", dueDate: "2026-10-20" },
   tagNames: ["Araştırma"],
-  comments: [{ author: "user", body: "Kaynak linki ekle.", createdAt: "2026-10-18T08:00:00.000Z" }],
+  comments: [{ author: "user", userName: "Ayşe", body: "Kaynak linki ekle.", createdAt: "2026-10-18T08:00:00.000Z" }],
   instructions: "Always answer in Turkish.",
   tokenLimit: 250_000,
   limitMode: "hard",
@@ -304,7 +304,9 @@ describe("buildFollowUpPrompt", () => {
   it("brings only what's new, plus the task as it stands and the report rule", () => {
     const prompt = buildFollowUpPrompt({
       ...followUp,
-      newComments: [{ body: "Beşinci rakibi de ekle.", createdAt: "2026-10-18T09:00:00.000Z" }],
+      newComments: [
+        { author: "user", userName: "Aziz", body: "Beşinci rakibi de ekle.", createdAt: "2026-10-18T09:00:00.000Z" },
+      ],
     });
     expect(prompt).toContain("Continue from where you left off");
     expect(prompt).toContain("## New comments from the user");
@@ -319,8 +321,21 @@ describe("buildFollowUpPrompt", () => {
     expect(buildFollowUpPrompt({ ...followUp, newComments: [] })).toContain("asked you to carry on");
   });
 
-  it("tells the first message that the user's latest comments are instructions", () => {
-    expect(buildRunPrompt(base)).toContain("the user's latest ones are instructions for this run");
+  it("tells the first message that the latest comments from people are instructions", () => {
+    expect(buildRunPrompt(base)).toContain("the latest ones from people are instructions for this run");
+  });
+
+  it("says who wrote each comment, so the agent can tell people apart", () => {
+    const comments = [
+      ...base.comments,
+      { author: "agent" as const, userName: null, body: "Rapor hazır.", createdAt: "2026-10-18T09:00:00.000Z" },
+      { author: "user" as const, userName: null, body: "Teşekkürler.", createdAt: "2026-10-18T10:00:00.000Z" },
+    ];
+    const prompt = buildRunPrompt({ ...base, comments });
+    expect(prompt).toContain("· Ayşe] Kaynak linki ekle.");
+    expect(prompt).toContain("· agent] Rapor hazır.");
+    // Someone whose account is gone.
+    expect(prompt).toContain("· user] Teşekkürler.");
   });
 
   it("doesn't send the agent to re-read workspace files OpenClaw already puts in its prompt", () => {
@@ -343,11 +358,11 @@ describe("continuing the conversation", () => {
   });
 
   it("picks up comments written while a run worked, unless the user stopped it", () => {
-    expect(continuesAfterRun({ runStatus: "done", taskStatus: "pending", userCommentsSinceStart: 1 })).toBe(true);
-    expect(continuesAfterRun({ runStatus: "failed", taskStatus: "pending", userCommentsSinceStart: 2 })).toBe(true);
-    expect(continuesAfterRun({ runStatus: "done", taskStatus: "pending", userCommentsSinceStart: 0 })).toBe(false);
-    expect(continuesAfterRun({ runStatus: "aborted", taskStatus: "pending", userCommentsSinceStart: 1 })).toBe(false);
-    expect(continuesAfterRun({ runStatus: "done", taskStatus: "done", userCommentsSinceStart: 1 })).toBe(false);
+    expect(continuesAfterRun({ runStatus: "done", taskStatus: "pending", adminCommentsSinceStart: 1 })).toBe(true);
+    expect(continuesAfterRun({ runStatus: "failed", taskStatus: "pending", adminCommentsSinceStart: 2 })).toBe(true);
+    expect(continuesAfterRun({ runStatus: "done", taskStatus: "pending", adminCommentsSinceStart: 0 })).toBe(false);
+    expect(continuesAfterRun({ runStatus: "aborted", taskStatus: "pending", adminCommentsSinceStart: 1 })).toBe(false);
+    expect(continuesAfterRun({ runStatus: "done", taskStatus: "done", adminCommentsSinceStart: 1 })).toBe(false);
   });
 
   it("keeps the previous run's settings and counts only this run's tokens", () => {

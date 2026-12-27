@@ -1,6 +1,6 @@
 import "server-only";
 
-import { asc, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, ne, sql } from "drizzle-orm";
 import { schema, type Db } from "../db";
 import { pushLocale } from "./notification";
 import { deviceLabel, type PushSubscriptionJson } from "./shape";
@@ -47,6 +47,12 @@ export async function saveSubscription(
         .returning({ locale: pushSubscriptions.locale });
       locale ??= previous?.locale ?? null;
     }
+    // Someone else used this browser before: what still waits for them must not reach its new owner.
+    await tx
+      .delete(pushSubscriptions)
+      .where(
+        and(eq(pushSubscriptions.endpoint, input.subscription.endpoint), ne(pushSubscriptions.userId, input.userId)),
+      );
     const values = {
       userId: input.userId,
       p256dh: input.subscription.keys.p256dh,
@@ -73,17 +79,26 @@ export async function saveSubscription(
   });
 }
 
-/** Forgets a browser by its endpoint or id; true if there was one. */
-export async function removeSubscription(db: Db, which: { endpoint: string } | { id: number }): Promise<boolean> {
+/** Forgets one of the person's browsers by its endpoint or id; true if there was one. */
+export async function removeSubscription(
+  db: Db,
+  userId: number,
+  which: { endpoint: string } | { id: number },
+): Promise<boolean> {
   const rows = await db
     .delete(pushSubscriptions)
-    .where("id" in which ? eq(pushSubscriptions.id, which.id) : eq(pushSubscriptions.endpoint, which.endpoint))
+    .where(
+      and(
+        eq(pushSubscriptions.userId, userId),
+        "id" in which ? eq(pushSubscriptions.id, which.id) : eq(pushSubscriptions.endpoint, which.endpoint),
+      ),
+    )
     .returning({ id: pushSubscriptions.id });
   return rows.length > 0;
 }
 
-/** Every subscribed browser, oldest first, for the settings page. */
-export async function listPushDevices(db: Db): Promise<PushDevice[]> {
+/** The browsers a person gets notifications on, oldest first, for the settings page. */
+export async function listPushDevices(db: Db, userId: number): Promise<PushDevice[]> {
   const pending = db
     .select({ subscriptionId: pushDeliveries.subscriptionId, value: count().as("value") })
     .from(pushDeliveries)
@@ -93,6 +108,7 @@ export async function listPushDevices(db: Db): Promise<PushDevice[]> {
     .select({ subscription: pushSubscriptions, pending: pending.value })
     .from(pushSubscriptions)
     .leftJoin(pending, eq(pending.subscriptionId, pushSubscriptions.id))
+    .where(eq(pushSubscriptions.userId, userId))
     .orderBy(asc(pushSubscriptions.id));
   return rows.map(({ subscription: row, pending }) => ({
     id: row.id,

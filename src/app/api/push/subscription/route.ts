@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   return success({ id });
 }
 
-/** Turns notifications off for a browser: this one (by endpoint) or one in the list (by id). */
+/** Turns notifications off for one of the user's browsers: this one (by endpoint) or one in the list (by id). */
 export async function DELETE(request: Request) {
   const user = await authorize(request, true);
   if (user instanceof Response) return user;
@@ -48,6 +48,6 @@ export async function DELETE(request: Request) {
   if (raw instanceof Response) return raw;
   const body = removeBody.safeParse(raw);
   if (!body.success) return failure("errors.invalid", 400);
-  const removed = await removeSubscription(await getDb(), body.data);
+  const removed = await removeSubscription(await getDb(), user.id, body.data);
   return success({ removed });
 }

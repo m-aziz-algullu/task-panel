@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => {
   process.env.PGLITE_DIR = "memory://";
   process.env.APP_TIMEZONE = "Europe/Istanbul";
-  return { agent: false, signedIn: true };
+  return { agent: false, user: null as CurrentUser | null };
 });
 
 vi.mock("server-only", () => ({}));
@@ -15,8 +15,8 @@ vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("@/lib/session", () => ({
   requireSession: vi.fn(async () => {
-    if (!state.signedIn) throw new Error("NEXT_REDIRECT /login");
-    return { id: 1, name: "Aziz", email: "a@example.com", role: "admin" };
+    if (!state.user) throw new Error("NEXT_REDIRECT /login");
+    return state.user;
   }),
   getCurrentUser: vi.fn(),
 }));
@@ -33,8 +33,9 @@ import { saveAgentSettings } from "@/lib/agent/settings";
 import { parseAgentSettings } from "@/lib/agent/settings-shape";
 import { getClock } from "@/lib/data";
 import { schema, type Db } from "@/lib/db";
+import type { CurrentUser } from "@/lib/session";
 import type { TaskInput } from "@/lib/types";
-import { doc, resetDb } from "./helpers";
+import { addPerson, doc, resetDb } from "./helpers";
 
 const { tasks, taskComments, agentRuns, routines } = schema;
 
@@ -59,6 +60,7 @@ function taskInput(overrides: Partial<TaskInput> = {}): TaskInput {
     day: today,
     dueDate: today,
     tagIds: [],
+    assigneeId: null,
     ...overrides,
   };
 }
@@ -72,13 +74,13 @@ async function ok<T>(promise: Promise<{ ok: true; data: T } | { ok: false; error
 beforeEach(async () => {
   db = await resetDb();
   state.agent = false;
-  state.signedIn = true;
+  state.user = await addPerson(db, "Aziz", "admin");
   vi.clearAllMocks();
 });
 
 describe("session", () => {
   it("refuses every action without a session, before touching the database", async () => {
-    state.signedIn = false;
+    state.user = null;
     await expect(actions.createTask(taskInput())).rejects.toThrow("NEXT_REDIRECT");
     await expect(actions.deleteTag(1)).rejects.toThrow("NEXT_REDIRECT");
     expect(await db.select().from(tasks)).toHaveLength(0);

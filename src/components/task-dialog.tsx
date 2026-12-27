@@ -15,6 +15,8 @@ import { RichTextEditor } from "./rich-text/editor";
 import { TagPill } from "./tag-pill";
 import { AgentRunPanel } from "./agent-run-panel";
 import { TaskComments } from "./task-comments";
+import { TaskRequestDecisions } from "./task-requests";
+import { useTeam } from "./team-context";
 import { useTaskActivity } from "./use-task-activity";
 
 type TaskDialogProps = {
@@ -117,13 +119,41 @@ function TaskActivity({
         loadFailed={failed}
         onAdded={() => void reload()}
         onDraftChange={onDraftChange}
+        canWrite
       />
     </>
   );
 }
 
+/** Who carries the task out; a closed account only shows up on a task it still has. */
+function AssigneeSelect({ value, onChange }: { value: number | null; onChange: (assigneeId: number | null) => void }) {
+  const { t } = useI18n();
+  const { people } = useTeam();
+  return (
+    <select
+      className="input"
+      aria-label={t("task.assignee")}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
+    >
+      <option value="">{t("task.unassigned")}</option>
+      {people
+        .filter((person) => person.active || person.id === value)
+        .map((person) => (
+          <option key={person.id} value={person.id}>
+            {person.name} ({person.username})
+          </option>
+        ))}
+    </select>
+  );
+}
+
+/** An admin's dialog for a new or an existing task; employees get TaskView. */
 export function TaskDialog({ task, defaultStatus = "backlog", tags, clock, agent = false, onClose }: TaskDialogProps) {
-  const [form, setForm] = useState<TaskInput>(() => ({
+  // Only what was changed here is kept (and saved): everything else follows the task as
+  // it is now, so an open dialog doesn't undo what an employee or the agent does meanwhile.
+  const [edits, setEdits] = useState<Partial<TaskInput>>({});
+  const form: TaskInput = {
     title: task?.title ?? "",
     // Tasks saved before the editor existed only have plain text.
     descriptionDoc: task?.descriptionDoc ?? plainTextToDocument(task?.description ?? ""),
@@ -133,14 +163,17 @@ export function TaskDialog({ task, defaultStatus = "backlog", tags, clock, agent
     dueDate: task?.dueDate ?? clock.today,
     completedDay: task?.completedDay ?? clock.today,
     tagIds: task?.tagIds ?? [],
-  }));
+    assigneeId: task?.assigneeId ?? null,
+    ...edits,
+  };
   const { t, intlLocale } = useI18n();
   const [error, setError] = useState<MessageKey | null>(null);
   const [pending, startTransition] = useTransition();
   const hasCommentDraft = useRef(false);
   const dayLabels = { today: t("days.today"), tomorrow: t("days.tomorrow"), yesterday: t("days.yesterday") };
 
-  const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) =>
+    setEdits((current) => ({ ...current, [key]: value }));
   const toggleTag = (id: number) =>
     set("tagIds", form.tagIds.includes(id) ? form.tagIds.filter((t) => t !== id) : [...form.tagIds, id]);
 
@@ -148,8 +181,9 @@ export function TaskDialog({ task, defaultStatus = "backlog", tags, clock, agent
     if (!form.title.trim()) return setError("errors.titleRequired");
     // Saving closes the dialog, which would silently drop a comment typed but not sent.
     if (hasCommentDraft.current && !confirm(t("task.unsentComment"))) return;
+    if (task && Object.keys(edits).length === 0) return onClose();
     startTransition(async () => {
-      const result = task ? await updateTask(task.id, form) : await createTask(form);
+      const result = task ? await updateTask(task.id, edits) : await createTask(form);
       if (!result.ok) return setError(result.error);
       onClose();
     });
@@ -181,6 +215,7 @@ export function TaskDialog({ task, defaultStatus = "backlog", tags, clock, agent
       >
         <div className="grid gap-6 p-5 md:grid-cols-[1fr_16.5rem]">
           <div className="flex min-w-0 flex-col gap-4">
+            {task && <TaskRequestDecisions requests={task.requests} />}
             <textarea
               className="input resize-none text-base font-semibold"
               placeholder={t("task.titlePlaceholder")}
@@ -236,6 +271,10 @@ export function TaskDialog({ task, defaultStatus = "backlog", tags, clock, agent
                   </option>
                 ))}
               </select>
+            </Field>
+
+            <Field label={t("task.assignee")}>
+              <AssigneeSelect value={form.assigneeId} onChange={(assigneeId) => set("assigneeId", assigneeId)} />
             </Field>
 
             <Field label={`${t("task.day")} · ${formatDay(form.day, clock.today, dayLabels, intlLocale)}`}>

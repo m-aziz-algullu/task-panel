@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { AgentPage } from "@/components/agent-page";
 import { getI18n } from "@/i18n/server";
 import { getClaudeStatus } from "@/lib/agent/claude-status";
-import { requireSession } from "@/lib/session";
+import { requireAdmin } from "@/lib/session";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getI18n();
@@ -13,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 async function AgentData() {
   await connection();
-  await requireSession();
+  await requireAdmin();
   const status = await getClaudeStatus();
   return (
     <AgentPage
