@@ -93,7 +93,7 @@ Bir rutine zamanlama verirsen zamanı gelince task'ını kendisi oluşturur. Bur
 
 ## Ajanın iki yöntemi
 
-**Ajan** sayfasında iki yöntem yan yana durur. İkisi de kurulu olabilir, biri aktiftir, diğerine tek tıkla geçilir. Sayfanın üstü her zaman hangisinin hangi modelle aktif olduğunu, çalışıp çalışmadığını ve ajanın hangi task üzerinde olduğunu söyler; değişiklikleri kendiliğinden izler.
+**Ajan** sayfasında iki yöntem yan yana durur. İkisi de kurulu olabilir, biri aktiftir, diğerine tek tıkla geçilir. Yeni kurulumda aktif olan API key'dir: bir key kaydedince ajan çalışmaya hazır olur. Sayfanın üstü her zaman hangisinin hangi modelle aktif olduğunu, çalışıp çalışmadığını ve ajanın hangi task üzerinde olduğunu söyler; değişiklikleri kendiliğinden izler.
 
 ![Aktif yöntemi, Claude üyeliğini ve API key'i gösteren Ajan sayfası](docs/screenshots/agent-light.png)
 

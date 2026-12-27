@@ -66,7 +66,7 @@ function ActiveNow({ status }: { status: AgentStatus }) {
               className={`size-2 shrink-0 rounded-full ${waiting ? "bg-amber-500" : stuck ? "bg-red-500" : "bg-green-500"}`}
               aria-hidden
             />
-            {t(waiting ? "agentPage.activityWaiting" : stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
+            {t(waiting ? "agentPage.activityWaiting" : state.state === "missing" ? "agentPage.activityMissing" : stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
           </p>
         )}
         {activity.queued > 0 && (

@@ -40,8 +40,9 @@ export const modelIdSchema = z
   .max(200)
   .regex(/^[^\s\p{Cc}]+$/u);
 
+/** A fresh install starts on the API key method, which needs nothing but a key typed into the agent page. */
 const connectionSchema = z.object({
-  method: z.enum(AGENT_METHODS).catch("subscription"),
+  method: z.enum(AGENT_METHODS).catch("api_key"),
   subscription: z.object({ model: modelIdSchema.catch(CLAUDE_MODELS[0]) }).catch({ model: CLAUDE_MODELS[0] }),
   apiKey: z
     .object({ provider: z.string().min(1), model: modelIdSchema, baseUrl: z.string().nullable().catch(null) })

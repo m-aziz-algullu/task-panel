@@ -98,6 +98,8 @@ function called(method: string) {
 
 beforeEach(async () => {
   db = await resetDb();
+  // Most tests run on the membership; the others pick their method with use().
+  await writeConnection(db, { method: "subscription", subscription: { model: "claude-sonnet-5-5" }, apiKey: null });
   worker = new AgentWorker();
   gateway.calls = [];
   gateway.reply = "RESULT: done\nFound 3 offers.";

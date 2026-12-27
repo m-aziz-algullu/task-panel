@@ -48,6 +48,9 @@ async function saved(): Promise<AgentConnection> {
   return (await readConnection(db)).connection;
 }
 
+/** A fresh install starts on the API key; this one has been switched to the membership. */
+const membershipActive = () => writeConnection(db, { method: "subscription", subscription: { model: CLAUDE }, apiKey: null });
+
 /** What the agent page shows about both methods. */
 async function states() {
   const { connection, health } = await readConnection(db);
@@ -77,16 +80,23 @@ describe("saving an API key", () => {
       { model: "deepseek/deepseek-v4-pro", agentRuntime: "openclaw" },
     ]);
     expect(await saved()).toEqual({
-      // Saving doesn't switch: the membership stays active until the admin says so.
-      method: "subscription",
+      method: "api_key",
       subscription: { model: CLAUDE },
       apiKey: { provider: "deepseek", model: "deepseek-v4-pro", baseUrl: null },
     });
     expect((await states()).api_key.state).toBe("ready");
-    expect(openclaw.config.agents.defaults.model).toBeUndefined();
+    // A fresh install is on this method, so runs use it from now on.
+    expect(openclaw.config.agents.defaults.model).toEqual({ primary: "deepseek/deepseek-v4-pro" });
     // The key is OpenClaw's to keep: nothing of it is in the database.
     const rows = await db.query.appSettings.findMany();
     expect(JSON.stringify(rows)).not.toContain("sk-good");
+  });
+
+  it("doesn't switch: the membership stays active until the admin says so", async () => {
+    await membershipActive();
+    expect(await save("sk-good")).toEqual({ ok: true });
+    expect(await saved()).toMatchObject({ method: "subscription", apiKey: { provider: "deepseek" } });
+    expect(openclaw.config.agents.defaults.model).toBeUndefined();
   });
 
   it("doesn't install a provider twice, and uses the saved key when none is typed", async () => {
@@ -135,6 +145,7 @@ describe("saving an API key", () => {
   });
 
   it("calls it a limit when OpenClaw rests a provider for a reason nobody saw", async () => {
+    await membershipActive();
     await save("sk-good");
     openclaw.accounts["sk-good"] = "busy";
     // A conversation in OpenClaw's own Control UI ran into the limit.
@@ -283,6 +294,7 @@ describe("the models on offer", () => {
 
 describe("switching", () => {
   it("moves to a method that works, and OpenClaw's own default with it", async () => {
+    await membershipActive();
     await save("sk-good");
     const turns = openclaw.called("sessions.create").length;
     expect(await activate(db, "api_key")).toEqual({ ok: true });
@@ -317,6 +329,7 @@ describe("switching", () => {
   });
 
   it("tests a key again when the last proof is old", async () => {
+    await membershipActive();
     await save("sk-good");
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
     openclaw.accounts["sk-good"] = "poor";
@@ -325,6 +338,7 @@ describe("switching", () => {
   });
 
   it("needs a key first", async () => {
+    await membershipActive();
     expect(await activate(db, "api_key")).toMatchObject({ ok: false });
     expect((await saved()).method).toBe("subscription");
   });
@@ -332,6 +346,7 @@ describe("switching", () => {
 
 describe("the membership's model", () => {
   it("is tested on Claude Code and kept", async () => {
+    await membershipActive();
     expect(await saveSubscription(db, "claude-opus-5-5")).toEqual({ ok: true });
     expect(openclaw.called("sessions.create").at(-1)).toMatchObject({
       model: "anthropic/claude-opus-5-5",
@@ -449,7 +464,7 @@ describe("the agent page", () => {
     const status = await getAgentStatus(db);
     expect(status).toMatchObject({
       gateway: { state: "ready" },
-      connection: { method: "subscription" },
+      connection: { method: "api_key" },
       states: { subscription: { state: "untested" }, api_key: { state: "ready" } },
       savedKeys: ["deepseek"],
       activity: { running: [], queued: 0 },

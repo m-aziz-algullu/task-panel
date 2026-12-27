@@ -93,7 +93,7 @@ Give a routine a schedule and it creates its task when it's due. Here a news sum
 
 ## The agent's two methods
 
-The **Agent** page has the two methods side by side. Both can be set up, one is active, and one click switches to the other. The top of the page always says which one is active, with which model, whether it works, and which task the agent is on; it follows changes by itself.
+The **Agent** page has the two methods side by side. Both can be set up, one is active, and one click switches to the other. A new installation starts on the API key: once one is saved, the agent is ready to work. The top of the page always says which one is active, with which model, whether it works, and which task the agent is on; it follows changes by itself.
 
 ![Agent page with the active method, the Claude membership and the API key](docs/screenshots/agent-light.png)
 

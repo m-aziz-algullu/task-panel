@@ -38,8 +38,8 @@ const health = (change: Partial<ConnectionHealth> = {}): ConnectionHealth => ({
 });
 
 describe("the saved connection", () => {
-  it("starts on the Claude membership with no key", () => {
-    const fresh = { method: "subscription", subscription: { model: CLAUDE_MODELS[0] }, apiKey: null };
+  it("starts on the API key method, with no key yet", () => {
+    const fresh = { method: "api_key", subscription: { model: CLAUDE_MODELS[0] }, apiKey: null };
     expect(parseConnection(null)).toEqual(fresh);
     expect(parseConnection("nonsense")).toEqual(fresh);
     expect(parseConnection({ method: "magic", subscription: 5, apiKey: { provider: "deepseek" } })).toEqual(fresh);

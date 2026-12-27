@@ -262,6 +262,7 @@ const tr = {
     activityIdle: "Boşta, yeni task bekliyor",
     activityQueued: { one: "Sırada {count} task var", other: "Sırada {count} task var" },
     activityBlocked: "Yeni task'lara başlayamaz, önce bağlantının düzelmesi gerekiyor",
+    activityMissing: "Henüz çalışamaz: önce aşağıda bir API key kaydet ya da Claude üyeliğine geç",
     activityWaiting: "OpenClaw'ın açılması bekleniyor; sunucu yeniden başladıysa bir dakika kadar sürebilir",
     gatewayReady: "OpenClaw bağlı",
     gatewayConnecting: "OpenClaw'a bağlanılıyor…",
