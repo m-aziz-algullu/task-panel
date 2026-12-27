@@ -8,7 +8,7 @@
 //   npm i -g playwright && npx playwright install chromium
 //
 // The agent screenshots (agent-*, openclaw-*) need a live OpenClaw Gateway and a
-// signed-in model, so this script leaves them alone; take those by hand.
+// model that answers, so this script leaves them alone; take those by hand.
 
 import { spawn } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
@@ -38,6 +38,12 @@ function loadPlaywright() {
 
 // ---------------------------------------------------------------- demo data
 
+/** A small team: the admin sets the panel up, the others sign up. */
+const PASSWORD = "demo-password-123";
+const ADMIN = { name: "Elif Demir", username: "elif" };
+const MERT = { name: "Mert Aydın", username: "mert" };
+const ZEYNEP = { name: "Zeynep Kaya", username: "zeynep" };
+
 /** YYYY-MM-DD in the app's time zone, `offset` days from today. */
 function day(offset = 0) {
   const date = new Date(Date.now() + offset * 86_400_000);
@@ -54,7 +60,17 @@ const checklist = (...items) => ({
   content: items.map(([checked, label]) => ({ type: "taskItem", attrs: { checked }, content: [paragraph(label)] })),
 });
 
-const TAGS = { agent: 1, health: 2, learning: 3, side: 4, work: 5 };
+const TAGS = { agent: 1, backend: 2, design: 3, research: 4, website: 5 };
+
+const DESK_REPORT = `Found three electric desks under 600 EUR that ship to Istanbul:
+
+| Desk | Price | Height range | Warranty |
+| --- | --- | --- | --- |
+| FlexiSpot E7 | 499 EUR | 58-123 cm | 5 years |
+| Maidesite S2 Pro | 549 EUR | 62-127 cm | 5 years |
+| Kesser Duo | 429 EUR | 71-121 cm | 2 years |
+
+**Pick:** FlexiSpot E7. Dual motor, the widest range and the longest warranty.`;
 
 function demoBackup() {
   const created = iso(-3);
@@ -71,6 +87,7 @@ function demoBackup() {
     createdAt: created,
     updatedAt: created,
     completedAt: status === "done" ? iso(0, 11) : null,
+    assignee: null,
     tagIds: [],
     comments: [],
     ...extra,
@@ -88,15 +105,15 @@ function demoBackup() {
 
   return {
     format: "task-panel-backup",
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     data: {
       tags: [
         { id: TAGS.agent, name: "Agent", color: "#7c3aed", createdAt: created },
-        { id: TAGS.health, name: "Health", color: "#ef4444", createdAt: created },
-        { id: TAGS.learning, name: "Learning", color: "#14b8a6", createdAt: created },
-        { id: TAGS.side, name: "Side project", color: "#a855f7", createdAt: created },
-        { id: TAGS.work, name: "Work", color: "#3b82f6", createdAt: created },
+        { id: TAGS.backend, name: "Backend", color: "#3b82f6", createdAt: created },
+        { id: TAGS.design, name: "Design", color: "#ef4444", createdAt: created },
+        { id: TAGS.research, name: "Research", color: "#14b8a6", createdAt: created },
+        { id: TAGS.website, name: "Website", color: "#a855f7", createdAt: created },
       ],
       tasks: [
         task("backlog", "Write the API docs", {
@@ -104,13 +121,13 @@ function demoBackup() {
           storyPoints: 3,
           day: day(2),
           dueDate: day(6),
-          tagIds: [TAGS.work],
+          tagIds: [TAGS.backend],
         }),
-        task("backlog", "Plan next sprint", { day: day(1), dueDate: day(1), tagIds: [TAGS.work] }),
-        task("backlog", "Read 'Designing Data-Intensive Applications' ch. 5", {
-          descriptionDoc: doc(paragraph("Replication. Take notes for the blog post.")),
+        task("backlog", "Plan next sprint", { day: day(1), dueDate: day(1), assignee: ADMIN.username, tagIds: [TAGS.backend, TAGS.design] }),
+        task("backlog", "Compare hosting prices", {
+          descriptionDoc: doc(paragraph("Three providers, EU region, with the backup costs.")),
           dueDate: day(9),
-          tagIds: [TAGS.learning],
+          tagIds: [TAGS.research],
         }),
         task("in_progress", "Payment provider integration", {
           descriptionDoc: doc(
@@ -125,7 +142,16 @@ function demoBackup() {
           ),
           storyPoints: 8,
           dueDate: day(2),
-          tagIds: [TAGS.side],
+          assignee: MERT.username,
+          tagIds: [TAGS.backend],
+          comments: [
+            {
+              author: "user",
+              username: MERT.username,
+              body: "The webhook endpoint works with the sandbox keys. The retry queue is next.",
+              createdAt: iso(0, 10),
+            },
+          ],
         }),
         // The widest card footer: two overdue (bold) full dates, a three-digit id
         // and a two-digit story point badge. checkCardFooters guards it.
@@ -134,16 +160,18 @@ function demoBackup() {
           storyPoints: 13,
           day: day(-9),
           dueDate: day(-6),
-          tagIds: [TAGS.work],
+          assignee: ZEYNEP.username,
+          tagIds: [TAGS.backend],
         }),
         task("pending", "Research standing desk options", {
-          descriptionDoc: doc(paragraph("Under 600 EUR, ships to Istanbul, electric.")),
+          descriptionDoc: doc(paragraph("For the office: under 600 EUR, ships to Istanbul, electric.")),
           dueDate: day(5),
-          tagIds: [TAGS.agent, TAGS.health],
+          tagIds: [TAGS.agent, TAGS.research],
           comments: [
             {
               author: "agent",
-              body: "Found three electric desks under 600 EUR that ship to Istanbul; the comparison table is below.",
+              username: null,
+              body: DESK_REPORT,
               createdAt: iso(0, 10),
             },
           ],
@@ -152,25 +180,26 @@ function demoBackup() {
           descriptionDoc: doc(paragraph("Shared the Figma link on Monday.")),
           storyPoints: 3,
           dueDate: day(4),
-          tagIds: [TAGS.work, TAGS.side],
+          assignee: ZEYNEP.username,
+          tagIds: [TAGS.design, TAGS.website],
         }),
-        task("pending", "Book a dentist appointment", { storyPoints: 1, day: day(1), dueDate: day(8), tagIds: [TAGS.health] }),
+        task("pending", "Book the room for the demo", { storyPoints: 1, day: day(1), dueDate: day(8), tagIds: [TAGS.website] }),
         task("done", "Morning news summary", {
           descriptionDoc: doc(paragraph("Summarize the five most important tech headlines of the day, with a link for each.")),
           storyPoints: 1,
           dueDate: day(0),
           tagIds: [TAGS.agent],
         }),
-        task("done", "Ship onboarding emails", { storyPoints: 5, dueDate: day(0), tagIds: [TAGS.side] }),
-        task("done", "30 min run", { storyPoints: 1, dueDate: day(0), tagIds: [TAGS.health] }),
+        task("done", "Ship onboarding emails", { storyPoints: 5, dueDate: day(0), assignee: MERT.username, tagIds: [TAGS.website] }),
+        task("done", "Answer the support mail", { storyPoints: 1, dueDate: day(0), assignee: ZEYNEP.username, tagIds: [TAGS.website] }),
         // Finished on earlier days: the Completed page.
-        task("done", "Renew the domain", { day: day(-1), dueDate: day(-1), completedAt: iso(-1, 15), tagIds: [TAGS.side] }),
-        task("done", "Quarterly tax filing", { storyPoints: 5, day: day(-1), dueDate: day(-1), completedAt: iso(-1, 12), tagIds: [TAGS.work] }),
-        task("done", "Yoga class", { storyPoints: 1, day: day(-2), dueDate: day(-2), completedAt: iso(-2, 18), tagIds: [TAGS.health] }),
-        task("done", "Finish the TypeScript course", { storyPoints: 3, day: day(-2), dueDate: day(-2), completedAt: iso(-2, 21), tagIds: [TAGS.learning] }),
+        task("done", "Renew the domain", { day: day(-1), dueDate: day(-1), completedAt: iso(-1, 15), assignee: ADMIN.username, tagIds: [TAGS.website] }),
+        task("done", "Move the logs to the new server", { storyPoints: 5, day: day(-1), dueDate: day(-1), completedAt: iso(-1, 12), assignee: MERT.username, tagIds: [TAGS.backend] }),
+        task("done", "Redraw the empty states", { storyPoints: 1, day: day(-2), dueDate: day(-2), completedAt: iso(-2, 18), assignee: ZEYNEP.username, tagIds: [TAGS.design] }),
+        task("done", "Compare e-mail services", { storyPoints: 3, day: day(-2), dueDate: day(-2), completedAt: iso(-2, 21), tagIds: [TAGS.agent, TAGS.research] }),
       ],
       routines: [
-        routine(1, "Back up the laptop", "External disk first, then the cloud copy.", { kind: "weekly", time: "20:00", days: [0] }),
+        routine(1, "Back up the shared drive", "External disk first, then the cloud copy.", { kind: "weekly", time: "20:00", days: [0] }),
         routine(
           2,
           "Morning news summary",
@@ -339,12 +368,32 @@ async function main() {
       await page.setViewportSize({ width: 1712, height: 860 });
     }
 
+    const openAccount = async (p, { name, username }) => {
+      await p.fill('input[name="name"]', name);
+      await p.fill('input[name="username"]', username);
+      await p.fill('input[name="password"]', PASSWORD);
+      await p.fill('input[name="confirm"]', PASSWORD);
+      await Promise.all([p.waitForURL((url) => !url.pathname.includes("register")), p.click('button[type="submit"]')]);
+    };
     await page.fill('input[name="setupCode"]', SETUP_CODE);
-    await page.fill('input[name="name"]', "Owner");
-    await page.fill('input[name="email"]', "owner@example.com");
-    await page.fill('input[name="password"]', "demo-password-123");
-    await page.fill('input[name="confirm"]', "demo-password-123");
-    await Promise.all([page.waitForURL((url) => !url.pathname.includes("register")), page.click('button[type="submit"]')]);
+    await openAccount(page, ADMIN);
+
+    // The employees sign up themselves, each in a browser of their own.
+    const signUp = async (person) => {
+      const ctx = await context("light");
+      const p = await ctx.newPage();
+      await p.goto(`${BASE}/en/register`);
+      await p.waitForSelector('input[name="username"]');
+      if (person === MERT && "sign-up".includes(only)) {
+        await p.setViewportSize({ width: 1280, height: 800 });
+        await p.screenshot({ path: path.join(outDir, "sign-up.png") });
+        await p.setViewportSize({ width: 1712, height: 860 });
+      }
+      await openAccount(p, person);
+      return p;
+    };
+    const mert = await signUp(MERT);
+    const zeynep = await signUp(ZEYNEP);
 
     const restore = await page.request.post(`${BASE}/api/backup`, {
       data: JSON.stringify(demoBackup()),
@@ -352,6 +401,26 @@ async function main() {
     });
     if (!restore.ok()) throw new Error(`Restoring the demo data failed: ${restore.status()} ${await restore.text()}`);
     const cookies = await light.cookies();
+
+    // Two requests the admin has answered, then two that wait.
+    const askFor = async (p, title) => {
+      await p.goto(`${BASE}/en`);
+      await p.getByText(title).first().click();
+      await p.getByRole("button", { name: "I want this task" }).click();
+      await p.getByText("You asked for this task").waitFor();
+    };
+    const answer = async (title, button) => {
+      await page.goto(`${BASE}/en/requests`);
+      const row = page.getByRole("listitem").filter({ hasText: title });
+      await row.getByRole("button", { name: button }).click();
+      await row.getByRole("button", { name: button }).waitFor({ state: "detached" });
+    };
+    await askFor(mert, "Research standing desk options");
+    await answer("Research standing desk options", "Reject");
+    await askFor(zeynep, "Book the room for the demo");
+    await answer("Book the room for the demo", "Approve");
+    await askFor(mert, "Write the API docs");
+    await askFor(zeynep, "Compare hosting prices");
 
     const open = async (scheme, pathname) => {
       const ctx = scheme === "light" ? light : await context(scheme);
@@ -401,6 +470,8 @@ async function main() {
       await p.waitForTimeout(500);
       await save(p, "task-light");
     });
+    shot("requests-light", async () => save(await open("light", "/en/requests"), "requests-light"));
+    shot("team-light", async () => save(await open("light", "/en/team"), "team-light"));
     shot("completed-dark", async () => {
       const p = await open("dark", "/en/completed");
       await checkCardFooters(p);

@@ -1,10 +1,9 @@
 // `npm run agent:cli -- <openclaw args>`: OpenClaw's CLI against the development
 // Gateway from `npm run agent:dev` (its HOME in ./.data/openclaw, its token and
-// port), e.g. to connect Claude Code:
+// port), to look into it by hand. The agent page sets up everything it needs.
 //
-//   npm run agent:cli -- models auth login --provider anthropic --method cli --set-default
-//   npm run agent:cli -- config set agents.defaults.models.anthropic/claude-sonnet-5-5.agentRuntime.id claude-cli
-//   npm run agent:cli -- models set anthropic/claude-sonnet-5-5
+//   npm run agent:cli -- status
+//   npm run agent:cli -- models status
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";

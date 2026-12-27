@@ -1,7 +1,7 @@
 {
   "name": "task-panel",
   "version": "0.1.0",
-  "description": "Self-hosted single-user kanban board with tags, story points, scheduled routines, a day-by-day archive, an optional bundled AI agent (OpenClaw) and Web Push notifications when it finishes or needs you. Next.js + PostgreSQL, English/Turkish UI.",
+  "description": "Self-hosted kanban board for a small team and its AI agent: admin and employee roles, approval requests, scheduled routines, a day-by-day archive, and a bundled OpenClaw agent that runs on a Claude membership or any provider's API key. Next.js + PostgreSQL, English/Turkish UI.",
   "license": "MIT",
   "private": true,
   "scripts": {
