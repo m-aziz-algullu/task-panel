@@ -174,7 +174,7 @@ To move to another OpenClaw release, run `npm run openclaw:upgrade -- <version>`
 Production runs on **PostgreSQL only**: the server refuses to start without `DATABASE_URL`. Tables are created and migrated automatically on startup.
 
 The default Docker image also runs a bundled [OpenClaw](https://openclaw.ai) Gateway in the same container as Task Panel:
-- The Gateway is reachable only from inside the container (loopback) and generates its own token on first start. Only model provider keys and OpenClaw's own settings are passed on to it from the environment; `DATABASE_URL` and the app's other variables stay with Task Panel.
+- The Gateway is reachable only from inside the container (loopback) and generates its own token on first start. It starts after Task Panel, so the agent is ready about a minute after the container; the **Agent** page shows when. Only model provider keys and OpenClaw's own settings are passed on to it from the environment; `DATABASE_URL` and the app's other variables stay with Task Panel.
 - OpenClaw's own web interface (Control UI: settings, sessions, agents, files) opens from the **Agent** page with **Open OpenClaw's interface**. It's served at `/openclaw/` on Task Panel's own address, only to the signed-in admin; no SSH tunnel or extra port is needed. Settings Task Panel writes on every start (listed on that page) don't stick when changed there.
 - The agent's memory, sessions, API keys, Claude sign-in and skills live under `/data`. **Mount a volume at `/data`**, or they are reset on every deploy.
 - Plan for at least 2 GB of RAM for this image.

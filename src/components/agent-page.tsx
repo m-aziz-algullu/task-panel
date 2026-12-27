@@ -21,7 +21,8 @@ function ActiveNow({ status }: { status: AgentStatus }) {
   const { gateway, connection, states, activity } = status;
   const { method } = connection;
   const state = states[method];
-  const stuck = gateway.state !== "ready" || state.state === "failing" || state.state === "missing";
+  const waiting = gateway.state !== "ready";
+  const stuck = state.state === "failing" || state.state === "missing";
   const working = activity.running.length > 0;
 
   return (
@@ -61,8 +62,11 @@ function ActiveNow({ status }: { status: AgentStatus }) {
         ))}
         {!working && (
           <p className="flex items-baseline gap-2">
-            <span className={`size-2 shrink-0 rounded-full ${stuck ? "bg-red-500" : "bg-green-500"}`} aria-hidden />
-            {t(stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
+            <span
+              className={`size-2 shrink-0 rounded-full ${waiting ? "bg-amber-500" : stuck ? "bg-red-500" : "bg-green-500"}`}
+              aria-hidden
+            />
+            {t(waiting ? "agentPage.activityWaiting" : stuck ? "agentPage.activityBlocked" : "agentPage.activityIdle")}
           </p>
         )}
         {activity.queued > 0 && (

@@ -261,6 +261,7 @@ const en = {
     activityIdle: "Idle, waiting for a task",
     activityQueued: { one: "{count} task in the queue", other: "{count} tasks in the queue" },
     activityBlocked: "Can't start new tasks until the connection is fixed",
+    activityWaiting: "Waiting for OpenClaw; after a restart of the server this can take about a minute",
     gatewayReady: "OpenClaw connected",
     gatewayConnecting: "Connecting to OpenClaw…",
     gatewayError: "Couldn't connect to OpenClaw",

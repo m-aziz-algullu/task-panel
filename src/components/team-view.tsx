@@ -26,7 +26,7 @@ function AccountButton({ member }: { member: TeamMember }) {
   };
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col items-start sm:items-end gap-1">
       <button
         type="button"
         className={`btn px-2.5 py-1 text-xs ${member.active ? "btn-danger" : "btn-outline"}`}
@@ -44,8 +44,8 @@ function AccountButton({ member }: { member: TeamMember }) {
 function MemberRow({ member, own, timeZone }: { member: TeamMember; own: boolean; timeZone: string }) {
   const { t, intlLocale } = useI18n();
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
-      <div className={`flex min-w-0 flex-1 basis-64 items-center gap-3 ${member.active ? "" : "opacity-60"}`}>
+    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
+      <div className={`flex min-w-0 items-center gap-3 sm:flex-1 ${member.active ? "" : "opacity-60"}`}>
         <PersonAvatar id={member.id} name={member.name} size="md" />
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
@@ -66,7 +66,12 @@ function MemberRow({ member, own, timeZone }: { member: TeamMember; own: boolean
           </p>
         </div>
       </div>
-      {member.role === "employee" && <AccountButton member={member} />}
+      {member.role === "employee" && (
+        // On a phone it goes under the text, in line with it.
+        <div className="pl-7.5 sm:pl-0">
+          <AccountButton member={member} />
+        </div>
+      )}
     </li>
   );
 }

@@ -58,6 +58,9 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
   );
 }
 
+/** Between two looks at whether OpenClaw is there; after a restart it takes about a minute. */
+const RETRY_MS = 3_000;
+
 type Form = AgentRunInput & { preset: TokenPreset | "custom" };
 
 /** The previous run's settings when there is one (a follow-up usually wants the same), else the defaults. */
@@ -137,18 +140,28 @@ export function AgentRunPanel({ taskId, run, onChange }: AgentRunPanelProps) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/agent/options", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
-      .then((data: AgentOptions) => {
-        if (cancelled) return;
-        setOptions(data);
-        setForm((current) => current ?? initialForm(data, latestRun.current));
-      })
-      .catch(() => {
-        if (!cancelled) setError("errors.agentUnavailable");
-      });
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      fetch("/api/agent/options", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
+        .then((data: AgentOptions) => {
+          if (cancelled) return;
+          setOptions(data);
+          setForm((current) => {
+            const initial = initialForm(data, latestRun.current);
+            // The models to choose from are only known once OpenClaw is there.
+            return current ? { ...current, model: current.model ?? initial.model } : initial;
+          });
+          if (data.status.state === "connecting" || data.status.state === "error") retry = setTimeout(load, RETRY_MS);
+        })
+        .catch(() => {
+          if (!cancelled) setError("errors.agentUnavailable");
+        });
+    };
+    load();
     return () => {
       cancelled = true;
+      clearTimeout(retry);
     };
   }, []);
 

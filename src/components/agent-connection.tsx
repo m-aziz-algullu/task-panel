@@ -129,7 +129,8 @@ export function ProblemNote({
           {t(text)}
         </span>
         {children && <span className="text-xs">{children}</span>}
-        {detail && <code className="font-mono text-xs break-words opacity-80">{detail}</code>}
+        {/* What OpenClaw says about a missing Claude Code sends people to a list this page doesn't have. */}
+        {detail && problem !== "setup" && <code className="font-mono text-xs break-words opacity-80">{detail}</code>}
       </div>
     </div>
   );

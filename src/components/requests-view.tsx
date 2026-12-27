@@ -39,8 +39,8 @@ function RequestRow({ request, timeZone }: { request: TaskRequest; timeZone: str
   const decider = request.decidedBy === null ? undefined : personById.get(request.decidedBy);
 
   return (
-    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-3">
-      <div className="flex min-w-0 flex-1 basis-64 gap-3">
+    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
+      <div className="flex min-w-0 gap-3 sm:flex-1">
         {admin ? (
           <PersonAvatar id={request.userId} name={requester} size="md" />
         ) : (
@@ -60,26 +60,29 @@ function RequestRow({ request, timeZone }: { request: TaskRequest; timeZone: str
           </time>
         </div>
       </div>
-      {request.status === "pending" ? (
-        admin ? (
-          <DecisionButtons requestId={request.id} />
+      {/* On a phone it goes under the text, in line with it. */}
+      <div className="flex flex-col items-start gap-1 pl-10 text-xs text-muted sm:items-end sm:pl-0">
+        {request.status === "pending" ? (
+          admin ? (
+            <DecisionButtons requestId={request.id} />
+          ) : (
+            <WithdrawButton requestId={request.id} />
+          )
         ) : (
-          <WithdrawButton requestId={request.id} />
-        )
-      ) : (
-        <div className="flex flex-col items-end gap-1 text-xs text-muted">
-          <span className={`rounded-full px-2 py-0.5 font-semibold ${STATUS[request.status].className}`}>
-            {t(STATUS[request.status].label)}
-          </span>
-          {request.decidedAt && (
-            <span>
-              {decider
-                ? t("requests.decidedBy", { name: decider.name, when: when(request.decidedAt) })
-                : when(request.decidedAt)}
+          <>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${STATUS[request.status].className}`}>
+              {t(STATUS[request.status].label)}
             </span>
-          )}
-        </div>
-      )}
+            {request.decidedAt && (
+              <span>
+                {decider
+                  ? t("requests.decidedBy", { name: decider.name, when: when(request.decidedAt) })
+                  : when(request.decidedAt)}
+              </span>
+            )}
+          </>
+        )}
+      </div>
     </li>
   );
 }

@@ -174,7 +174,7 @@ OpenClaw'ın başka bir sürümüne geçmek için `npm run openclaw:upgrade -- <
 Production **sadece PostgreSQL** ile çalışır: `DATABASE_URL` yoksa sunucu açılmaz. Tablolar açılışta otomatik oluşturulur ve güncellenir.
 
 Varsayılan Docker imajı Task Panel'le aynı container'da gömülü bir [OpenClaw](https://openclaw.ai) Gateway'i de çalıştırır:
-- Gateway sadece container içinden (loopback) erişilir ve token'ını ilk açılışta kendisi üretir. Ortam değişkenlerinden ona sadece model sağlayıcı anahtarları ve OpenClaw'ın kendi ayarları aktarılır; `DATABASE_URL` ve uygulamanın diğer değişkenleri Task Panel'de kalır.
+- Gateway sadece container içinden (loopback) erişilir ve token'ını ilk açılışta kendisi üretir. Task Panel'den sonra başlar; ajan, container açıldıktan yaklaşık bir dakika sonra hazır olur ve **Ajan** sayfası bunu gösterir. Ortam değişkenlerinden ona sadece model sağlayıcı anahtarları ve OpenClaw'ın kendi ayarları aktarılır; `DATABASE_URL` ve uygulamanın diğer değişkenleri Task Panel'de kalır.
 - OpenClaw'ın kendi web arayüzü (Control UI: ayarlar, oturumlar, ajanlar, dosyalar) **Ajan** sayfasındaki **OpenClaw arayüzünü aç** butonuyla açılır. Task Panel'in kendi adresinde `/openclaw/` altında, sadece giriş yapmış admin'e sunulur; SSH tüneli ya da ek port gerekmez. Task Panel'in her açılışta yazdığı ayarlar (o sayfada listelenir) orada değiştirilse de kalıcı olmaz.
 - Ajanın hafızası, oturumları, API key'leri, Claude girişi ve skill'leri `/data` altında tutulur. **`/data`'ya bir volume bağla**, yoksa her deploy'da sıfırlanır.
 - Bu imaj için en az 2 GB RAM ayır.
