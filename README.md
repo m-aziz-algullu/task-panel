@@ -15,7 +15,7 @@ A self-hosted kanban board where a small team and an AI agent work on the same t
 
 ## Features
 
-- **Admin and employees:** everyone signs in with a username and a password. The first account is the admin's; whoever signs up after that is an employee. The admin plans, assigns and approves; employees work on their own tasks and ask for the rest. See [Admin and employees](#admin-and-employees).
+- **Admin and employees:** everyone signs in with a username and a password. The first account is the admin's; whoever signs up after that is an employee. The admin plans, assigns and approves; employees work on their own tasks and ask for the rest. The board tells an employee without open tasks to talk to the admin. See [Admin and employees](#admin-and-employees).
 - **Requests:** an employee asks to take on a task nobody has, or to have a task handed to the agent. The admin approves or rejects it on the **Requests** page or in the task itself; until then nothing about the task changes and the agent doesn't start.
 - **Board** with four fixed columns: Backlog, In Progress, Pending, Done. Drag and drop between and within columns (mouse, touch and keyboard). An open page follows what the others and the agent do within a few seconds, without a reload.
 - **Tasks** have a title, description, day, due date, story points (1, 2, 3, 5, 8, 13, 21), tags and one person who carries them out. Cards show tags, that person, the day, the due date (compact, e.g. *Nov 23*; the full date on hover), `#id` and points; open tasks past their day are highlighted. The card footer never breaks a date or the points badge in two: when space runs out, the dates and the `#id`/points group wrap as whole pieces.

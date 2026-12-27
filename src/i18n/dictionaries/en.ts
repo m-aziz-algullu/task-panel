@@ -55,6 +55,7 @@ const en = {
     emptyDone: "Nothing finished today",
     dropHere: "Drop tasks here",
     noMatch: "No tasks match the filter.",
+    noTasksForYou: "You have no open tasks. Ask your admin to assign you one.",
   },
   routines: {
     title: "Routines",

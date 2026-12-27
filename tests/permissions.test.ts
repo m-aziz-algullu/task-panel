@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canRequest, canWorkOn, isAdmin } from "@/lib/permissions";
+import { canRequest, canWorkOn, isAdmin, lacksWork } from "@/lib/permissions";
 import { STATUSES, type Task } from "@/lib/types";
 
 const admin = { id: 1, role: "admin" as const };
@@ -48,5 +48,18 @@ describe("canRequest", () => {
   it("has nothing for an admin to ask for", () => {
     expect(canRequest(admin, task(), "claim")).toBe(false);
     expect(canRequest(admin, task(), "agent")).toBe(false);
+  });
+});
+
+describe("lacksWork", () => {
+  it("is true for an employee without a task of their own that is still open", () => {
+    expect(lacksWork(employee, [])).toBe(true);
+    expect(lacksWork(employee, [task(), task({ assigneeId: 3 })])).toBe(true);
+    expect(lacksWork(employee, [task({ assigneeId: 2, status: "done" })])).toBe(true);
+    expect(lacksWork(employee, [task({ assigneeId: 2, status: "done" }), task({ assigneeId: 2, status: "pending" })])).toBe(false);
+  });
+
+  it("is never true for the admin, who gives the tasks out", () => {
+    expect(lacksWork(admin, [])).toBe(false);
   });
 });

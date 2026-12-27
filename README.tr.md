@@ -15,7 +15,7 @@ Küçük bir ekibin ve bir yapay zekâ ajanının aynı tasklar üzerinde çalı
 
 ## Özellikler
 
-- **Admin ve çalışanlar:** herkes kullanıcı adı ve şifreyle girer. İlk hesap admin'indir; ondan sonra kaydolan herkes çalışandır. Admin planlar, atar ve onaylar; çalışanlar kendi taskları üzerinde çalışır, gerisi için talepte bulunur. [Admin ve çalışanlar](#admin-ve-çalışanlar) bölümüne bak.
+- **Admin ve çalışanlar:** herkes kullanıcı adı ve şifreyle girer. İlk hesap admin'indir; ondan sonra kaydolan herkes çalışandır. Admin planlar, atar ve onaylar; çalışanlar kendi taskları üzerinde çalışır, gerisi için talepte bulunur. Üzerinde açık task olmayan çalışana pano, admin'iyle görüşmesini söyler. [Admin ve çalışanlar](#admin-ve-çalışanlar) bölümüne bak.
 - **Talepler:** çalışan, kimsede olmayan bir taskı üstlenmek ya da bir taskın ajana verilmesini istemek için talepte bulunur. Admin **Talepler** sayfasında ya da taskın içinde onaylar veya reddeder; o zamana kadar taskta hiçbir şey değişmez, ajan da başlamaz.
 - **Pano:** dört sabit kolon (Backlog, In Progress, Pending, Done). Kolonlar arasında ve kolon içinde sürükle-bırak; fare, dokunmatik ve klavyeyle çalışır. Açık bir sayfa, başkalarının ve ajanın yaptıklarını birkaç saniye içinde kendiliğinden gösterir.
 - **Task:** başlık, açıklama, gün, son tarih, story point (1, 2, 3, 5, 8, 13, 21), etiketler ve taskı yürüten bir kişi. Kartta etiketler, o kişi, gün, son tarih (kısa biçimde, ör. *23 Kas*; tam tarih üzerine gelince), `#id` ve puan görünür. Kartın alt satırı bir tarihi ya da puan rozetini asla ikiye bölmez: yer yetmezse tarihler ve `#id`/puan grubu bütün hâlinde alt satıra geçer. Günü geçmiş açık taskların günü kırmızı yazılır.

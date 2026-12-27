@@ -19,13 +19,13 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Plus, Tags } from "lucide-react";
+import { Info, Plus, Tags } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { moveTask } from "@/app/actions";
 import { useI18n } from "@/i18n/client";
 import type { MessageKey } from "@/i18n/translate";
 import { placeInColumn } from "@/lib/ordering";
-import { canWorkOn, isAdmin } from "@/lib/permissions";
+import { canWorkOn, isAdmin, lacksWork } from "@/lib/permissions";
 import { EMPTY_FILTERS, isFiltering, matchesFilters, type Filters } from "@/lib/task-filters";
 import { STATUSES, STATUS_META, type Clock, type Routine, type Status, type Tag, type Task } from "@/lib/types";
 import { FilterBar, shortcutBlocked } from "./filters";
@@ -376,6 +376,12 @@ export function Board({
             {t("common.close")}
           </button>
         </div>
+      )}
+
+      {lacksWork(user, tasks) && (
+        <p role="status" className="mx-4 mb-3 flex items-center gap-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-sm">
+          <Info className="size-4 shrink-0 text-accent" /> {t("board.noTasksForYou")}
+        </p>
       )}
 
       <DndContext

@@ -55,6 +55,7 @@ const tr = {
     emptyDone: "Bugün biten task yok",
     dropHere: "Buraya sürükle",
     noMatch: "Filtreyle eşleşen task yok.",
+    noTasksForYou: "Üzerinizde açık task yok. Size task ataması için admininizle görüşün.",
   },
   routines: {
     title: "Rutinler",

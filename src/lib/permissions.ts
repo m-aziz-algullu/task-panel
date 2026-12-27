@@ -33,3 +33,8 @@ export function canRequest(
   if (kind === "claim") return task.assigneeId === null;
   return task.agentRun === null && (task.assigneeId === null || task.assigneeId === user.id);
 }
+
+/** An employee with nothing left to do: every task they carry out is done, or they have none. */
+export function lacksWork(user: Viewer, tasks: Pick<Task, "assigneeId" | "status">[]): boolean {
+  return !isAdmin(user) && !tasks.some((task) => task.assigneeId === user.id && task.status !== "done");
+}
