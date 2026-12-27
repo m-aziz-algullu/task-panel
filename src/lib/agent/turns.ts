@@ -100,8 +100,8 @@ export async function retargetSession(
 /**
  * Sends a session request for `target`, putting right the two things OpenClaw may
  * refuse it for:
- * - after a restart, an install or a new key it doesn't know what the provider and its
- *   runtime offer until the model list is refreshed
+ * - after a restart, an install, a sign-in or a new key it doesn't know what the provider
+ *   and its runtime offer until the model list is refreshed
  * - not every model has every thinking level; the nearest one it has is used instead
  *
  * A cloud provider's list is refreshed first in any case: a restart or a change to
@@ -134,7 +134,9 @@ async function onTarget<T>(
         continue;
       }
       if (NOT_AVAILABLE.test(text) && !refreshed) {
-        refreshed = await listModels(target.provider, { refresh: true });
+        // Only `claude-cli`'s own list makes it look for Claude Code and its sign-in again.
+        const listed = target.method === "subscription" ? target.runtime : target.provider;
+        refreshed = await listModels(listed, { refresh: true });
         continue;
       }
       // The refresh has just asked the provider, so it knows why the model isn't there.

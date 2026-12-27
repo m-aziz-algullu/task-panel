@@ -29,7 +29,7 @@ export class FakeOpenClaw {
   catalog: Record<string, string[]> = { deepseek: ["deepseek-v4-pro", "deepseek-flash"], openai: ["gpt-6-astra"] };
   /** Models that answer without being listed. */
   unlisted = new Set<string>();
-  /** Claude Code's sign-in. */
+  /** Claude Code on the Gateway's machine. */
   claude: "signed in" | "expired" | "not installed" = "signed in";
   /** Thrown by the next call of a method. */
   failNext: Record<string, Error> = {};
@@ -39,6 +39,11 @@ export class FakeOpenClaw {
   private resting = new Set<string>();
   /** Providers whose models were asked for since the last change. */
   private fresh = new Set<string>();
+  /**
+   * Whether OpenClaw has found Claude Code and its sign-in. Unless it is OpenClaw's own
+   * default, it only looks for them when `claude-cli` is refreshed; Anthropic's list won't do.
+   */
+  private foundClaude = false;
   private runs = new Map<string, string | null>();
 
   called(method: string): Params[] {
@@ -144,6 +149,10 @@ export class FakeOpenClaw {
     const id = provider as string;
     if (!this.known(id)) throw new Error(`Unknown model catalog provider "${id}"`);
     if (refresh) this.fresh.add(id);
+    if (id === "claude-cli") {
+      if (refresh) this.foundClaude = this.claude !== "not installed";
+      return { models: this.foundClaude ? [{ id: "claude-opus-5-5", provider: id, available: true }] : [] };
+    }
     const listed = this.account(id) ? (this.catalog[id] ?? []) : [];
     const added = (this.entry(id)?.models ?? []).map((model) => model.id);
     const usable = this.keys.has(id) && !this.resting.has(id);
@@ -170,7 +179,7 @@ export class FakeOpenClaw {
     const refused = new Error(`Runtime "${agentRuntime}" is not available for ${ref}. Refresh the model catalog and choose again.`);
     const runId = `oc-${this.runs.size + 1}`;
     if (agentRuntime === "claude-cli") {
-      if (this.claude === "not installed") throw refused;
+      if (!this.foundClaude) throw refused;
       this.runs.set(runId, this.claude === "expired" ? "Failed to authenticate: OAuth session expired" : null);
       return { runId, runStarted: true };
     }

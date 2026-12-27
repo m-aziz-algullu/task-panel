@@ -333,9 +333,10 @@ describe("switching", () => {
 describe("the membership's model", () => {
   it("is tested on Claude Code and kept", async () => {
     expect(await saveSubscription(db, "claude-opus-5-5")).toEqual({ ok: true });
-    expect(openclaw.called("sessions.create")).toMatchObject([
-      { model: "anthropic/claude-opus-5-5", agentRuntime: "claude-cli" },
-    ]);
+    expect(openclaw.called("sessions.create").at(-1)).toMatchObject({
+      model: "anthropic/claude-opus-5-5",
+      agentRuntime: "claude-cli",
+    });
     expect((await saved()).subscription.model).toBe("claude-opus-5-5");
     expect(openclaw.config.agents.defaults.model).toEqual({ primary: "anthropic/claude-opus-5-5" });
   });
@@ -385,6 +386,13 @@ describe("the check", () => {
     expect((await readConnection(db)).health.subscription).toMatchObject({ ok: true, source: "check", error: null });
   });
 
+  it("notices a Claude Code that was signed in while OpenClaw was running", async () => {
+    openclaw.claude = "not installed";
+    expect(await testConnection(db, "subscription")).toMatchObject({ ok: false, problem: "setup" });
+    openclaw.claude = "signed in";
+    expect(await testConnection(db, "subscription")).toEqual({ ok: true });
+  });
+
   it("recognises OpenClaw's failed-turn notice as the reply", async () => {
     gateway.reply = "Your request couldn't be completed: Not logged in · Please run /login";
     expect(await testConnection(db, "subscription")).toMatchObject({ ok: false, problem: "auth" });
@@ -415,7 +423,8 @@ describe("the check", () => {
   it("is shared by those who ask at the same time", async () => {
     const [a, b] = await Promise.all([checkConnection(db, target()), checkConnection(db, target())]);
     expect(b).toBe(a);
-    expect(openclaw.called("sessions.create")).toHaveLength(1);
+    // Each check ends with deleting its session.
+    expect(openclaw.called("sessions.delete")).toHaveLength(1);
   });
 });
 
