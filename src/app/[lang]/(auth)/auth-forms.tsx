@@ -9,6 +9,17 @@ import { login, register, signUp, type AuthFormState } from "./actions";
 
 const initialState: AuthFormState = { error: null };
 
+/**
+ * The form's state and action. The Server Action is called from a function of the
+ * page instead of being the form's action itself: a form that has one is posted by
+ * the browser when the button is pressed before the scripts have arrived (slow
+ * connection), and Next.js answers that post without the page around the form, a
+ * blank screen. Like this React keeps the press and sends it as soon as it can.
+ */
+function useAuthForm(action: (state: AuthFormState, form: FormData) => Promise<AuthFormState>) {
+  return useActionState((state: AuthFormState, form: FormData) => action(state, form), initialState);
+}
+
 type InputProps = { hint?: string } & React.InputHTMLAttributes<HTMLInputElement>;
 
 function Field({ label, hint, ...input }: { label: string } & InputProps) {
@@ -68,7 +79,7 @@ function OtherPage({ question, href, label }: { question: MessageKey; href: `/${
 
 export function LoginForm() {
   const { t } = useI18n();
-  const [state, action, pending] = useActionState(login, initialState);
+  const [state, action, pending] = useAuthForm(login);
 
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -120,7 +131,7 @@ function AccountFields({ state, focusName }: { state: AuthFormState; focusName?:
 /** First visit after installing: creates the admin account with the setup code. */
 export function SetupForm() {
   const { t } = useI18n();
-  const [state, action, pending] = useActionState(register, initialState);
+  const [state, action, pending] = useAuthForm(register);
 
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -148,7 +159,7 @@ export function SetupForm() {
 /** Everyone after the admin: opens an employee account. */
 export function SignUpForm() {
   const { t } = useI18n();
-  const [state, action, pending] = useActionState(signUp, initialState);
+  const [state, action, pending] = useAuthForm(signUp);
 
   return (
     <form action={action} className="flex flex-col gap-3">
