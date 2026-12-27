@@ -264,6 +264,7 @@ Next.js 16 (App Router, Cache Components, Server Actions), React 19, Tailwind CS
 ## Proje yapısı
 
 ```
+docs/analiz-ve-tasarim.md      Analiz ve tasarım dokümanı: gereksinimler, use case, ER, mimari ve sequence diyagramları
 src/app/[lang]/(panel)/        Pano, Tamamlananlar, Talepler, Ekip, Ajan ve Ayarlar sayfaları
 src/app/[lang]/(auth)/         Kurulum (admin), kayıt (çalışanlar), giriş, çıkış
 src/app/actions.ts             Task, yorum, etiket, rutin, talep, hesap ve ajan çalışması Server Action'ları

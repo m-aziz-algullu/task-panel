@@ -264,6 +264,7 @@ Next.js 16 (App Router, Cache Components, Server Actions), React 19, Tailwind CS
 ## Project structure
 
 ```
+docs/analiz-ve-tasarim.md      Analysis and design document (in Turkish): requirements, use cases, ER, architecture and sequence diagrams
 src/app/[lang]/(panel)/        Board, Completed, Requests, Team, Agent and Settings pages
 src/app/[lang]/(auth)/         Setup (the admin), sign-up (employees), sign-in, sign-out
 src/app/actions.ts             Server Actions for tasks, comments, tags, routines, requests, accounts and agent runs
