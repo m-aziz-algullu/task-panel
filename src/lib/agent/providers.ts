@@ -9,7 +9,7 @@ export type AgentProvider = {
   /** Brand name; not translated. */
   name: string;
   group: ProviderGroup;
-  /** Official OpenClaw plugin that has to be installed first; the rest come with OpenClaw. */
+  /** Official OpenClaw plugin (`@openclaw/<plugin>-provider`) that has to be installed first; the rest come with OpenClaw. */
   plugin?: string;
   /** Models to pick from until the provider's own list is known; the first one is suggested. */
   models: string[];

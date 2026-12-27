@@ -13,7 +13,7 @@ vi.mock("@/lib/openclaw/client", () => {
   class GatewayUnavailableError extends Error {}
   return {
     GatewayUnavailableError,
-    gatewayStatus: () => ({ state: "ready", version: "test", error: null }),
+    gatewayStatus: () => ({ state: "ready", version: gateway.openclaw.version, error: null }),
     gatewayRequest: vi.fn((method: string, params?: Record<string, unknown>) => gateway.openclaw.request(method, params)),
   };
 });
@@ -75,7 +75,9 @@ describe("saving an API key", () => {
   it("installs the provider, hands OpenClaw the key and keeps the connection once the model answers", async () => {
     expect(await save("sk-good")).toEqual({ ok: true });
 
-    expect(openclaw.called("plugins.install")).toEqual([{ source: "official", pluginId: "deepseek" }]);
+    expect(openclaw.called("plugins.install")).toEqual([
+      { source: "npm", spec: "@openclaw/deepseek-provider@2026.10.4", expectedPluginId: "deepseek" },
+    ]);
     expect(openclaw.called("sessions.create")).toMatchObject([
       { model: "deepseek/deepseek-v4-pro", agentRuntime: "openclaw" },
     ]);

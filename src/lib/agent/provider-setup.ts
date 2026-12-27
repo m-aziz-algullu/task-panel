@@ -1,6 +1,6 @@
 import "server-only";
 
-import { gatewayRequest } from "../openclaw/client";
+import { gatewayRequest, gatewayStatus } from "../openclaw/client";
 import type { ApiKeyConnection, TurnTarget } from "./connection-shape";
 import { agentProvider, type AgentProvider } from "./providers";
 import { errorText } from "./reply";
@@ -64,17 +64,22 @@ function authored(snapshot: ConfigSnapshot, provider: string): ProviderEntry | u
   return snapshot.sourceConfig?.models?.providers?.[provider];
 }
 
-/** Installs the provider's plugin the first time it is used. */
+/**
+ * Installs the provider's plugin the first time it is used, in OpenClaw's own version.
+ * OpenClaw's "official" install takes the newest release, which stops working with this
+ * Gateway as soon as one needs a newer OpenClaw.
+ */
 async function ensurePlugin(plugin: string): Promise<void> {
   const { plugins = [] } = await gatewayRequest<{ plugins?: { id: string; installed?: boolean; enabled?: boolean }[] }>(
     "plugins.list",
   );
   const known = plugins.find((entry) => entry.id === plugin);
   if (known?.installed && known.enabled) return;
+  const spec = `@openclaw/${plugin}-provider@${gatewayStatus().version ?? "latest"}`;
   await whenFree(() =>
     known?.installed
       ? gatewayRequest("plugins.setEnabled", { pluginId: plugin, enabled: true }, { timeoutMs: CONFIG_TIMEOUT_MS })
-      : gatewayRequest("plugins.install", { source: "official", pluginId: plugin }, { timeoutMs: INSTALL_TIMEOUT_MS }),
+      : gatewayRequest("plugins.install", { source: "npm", spec, expectedPluginId: plugin }, { timeoutMs: INSTALL_TIMEOUT_MS }),
   );
 }
 

@@ -18,6 +18,7 @@ const NOTICE = {
 };
 
 export class FakeOpenClaw {
+  readonly version = "2026.10.4";
   calls: { method: string; params: Params }[] = [];
   config: Config = { models: { providers: {} }, agents: { defaults: {} } };
   /** Keys saved with OpenClaw, by provider. */
@@ -74,9 +75,16 @@ export class FakeOpenClaw {
         return this.patch(params);
       case "plugins.list":
         return { plugins: ["deepseek", "groq"].map((id) => ({ id, installed: this.plugins.has(id), enabled: this.plugins.has(id) })) };
-      case "plugins.install":
-        this.plugins.add(params.pluginId as string);
+      case "plugins.install": {
+        // "official" takes the newest release from npm, whatever OpenClaw's own version is.
+        const id = (params.pluginId ?? params.expectedPluginId) as string;
+        const name = `@openclaw/${id}-provider`;
+        if (params.spec !== `${name}@${this.version}`) {
+          throw new Error(`Plugin "${name}" requires plugin API >=2026.12.21, but this OpenClaw runtime exposes ${this.version}.`);
+        }
+        this.plugins.add(id);
         return {};
+      }
       case "models.authStatus":
         return { providers: [...this.keys.keys()].map((provider) => ({ provider, status: "static", profiles: [{ type: "api_key" }] })) };
       case "models.authSetApiKey": {
