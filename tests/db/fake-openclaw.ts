@@ -76,7 +76,7 @@ export class FakeOpenClaw {
       case "plugins.list":
         return { plugins: ["deepseek", "groq"].map((id) => ({ id, installed: this.plugins.has(id), enabled: this.plugins.has(id) })) };
       case "plugins.install": {
-        // "official" takes the newest release from npm, whatever OpenClaw's own version is.
+        // "official" may take the newest release from ClawHub, whatever OpenClaw's own version is.
         const id = (params.pluginId ?? params.expectedPluginId) as string;
         const name = `@openclaw/${id}-provider`;
         if (params.spec !== `${name}@${this.version}`) {

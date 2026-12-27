@@ -66,8 +66,8 @@ function authored(snapshot: ConfigSnapshot, provider: string): ProviderEntry | u
 
 /**
  * Installs the provider's plugin the first time it is used, in OpenClaw's own version.
- * OpenClaw's "official" install takes the newest release, which stops working with this
- * Gateway as soon as one needs a newer OpenClaw.
+ * OpenClaw's "official" install may take it from ClawHub, whose newest release is refused
+ * once it needs a newer OpenClaw; npm keeps every version.
  */
 async function ensurePlugin(plugin: string): Promise<void> {
   const { plugins = [] } = await gatewayRequest<{ plugins?: { id: string; installed?: boolean; enabled?: boolean }[] }>(
